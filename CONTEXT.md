@@ -4,7 +4,7 @@ Master technical reference for AI assistants working in this repository.
 
 ## System Overview & Core Purpose
 
-Japanese-language marketing site for Luana English School, a children's English school in Fuchu, Tokyo, covering its preschool, kinder, afterschool, and summer programs. It also hosts a credential-gated parent/staff portal where staff upload class photos and parents view only the albums their access codes unlock.
+Japanese-language marketing site for Luana English School, a children's English school in Fuchu, Tokyo, covering its preschool, kinder, afterschool, and summer programs. It also hosts a credential-gated parent/staff portal where staff upload class photos and parents view only the albums their access codes unlock. There are two portals: the Summer 2026 one (`/parents`, `/staff`, week codes) and the year-round class photo one (`/class-photos`, `/class-staff`, one login per student, photos deleted 60 days after upload).
 
 ## Tech Stack & Tooling
 
@@ -21,14 +21,15 @@ Japanese-language marketing site for Luana English School, a children's English 
 
 | Path | Purpose |
 |---|---|
-| `*.html` (root) | All site pages, flat, no `src/`. Public: `index`, `summer`, `kinder`, `preschool`, `afterschool`, `fees`, `gallery`, `newsletter`, `privacy`. Private: `parents`, `staff`. |
+| `*.html` (root) | All site pages, flat, no `src/`. Public: `index`, `summer`, `kinder`, `preschool`, `afterschool`, `fees`, `gallery`, `newsletter`, `privacy`. Private: `parents`, `staff`, `class-photos`, `class-staff`. |
 | `worker.js` | Entire backend — routing, auth, API, photo pipeline. Single file, ~1000 lines. |
 | `portal.js` / `portal.css` | Client for both parent and staff portals; branches on `document.body.dataset.app`. |
+| `class-portal.js` / `class-portal.css` | Client for the class photo portal (`data-app="class"` and `"class-staff"`). Loaded **after** `portal.js` and reuses its `api()`, gallery, and escaping helpers; wrapped in an IIFE so it adds no globals. |
 | `site.js` / `site.css` / `summer.css` | Public-site behavior and styling. |
-| `migrations/` | Numbered D1 SQL migrations (`001_`…`004_`), applied manually. |
-| `tests/` | `parent-portal-auth.test.mjs` (Worker behavior), `site-structure.test.mjs` (HTML/SEO invariants). |
+| `migrations/` | Numbered D1 SQL migrations (`001_`…`005_`), applied manually. |
+| `tests/` | `parent-portal-auth.test.mjs` (summer portal Worker behavior), `class-portal.test.mjs` (student logins, class albums, expiry), `site-structure.test.mjs` (HTML/SEO invariants). |
 | `scripts/` | `deploy-clean.ps1` (prod), `deploy-staging.ps1`, `dev.ps1`. |
-| `docs/` | `deployment.md`, `parent-portal-setup.md`, `summer-page-project.md`. |
+| `docs/` | `deployment.md`, `parent-portal-setup.md`, `class-photos.md`, `summer-page-project.md`. |
 | `photos/`, `images/`, `videos/`, `pdfs/` | Public media served directly. |
 | `_headers` | Cache-control and security headers for static paths. |
 | `.assetsignore` | The only thing preventing repo files from being served publicly. Critical. |
@@ -39,7 +40,7 @@ Japanese-language marketing site for Luana English School, a children's English 
 
 1. `www.luanaenglishschool.jp` → 301 to apex.
 2. Hard 404 for `/worker.js`, `/wrangler.jsonc`, `/migrations/*`, `/docs/*`.
-3. `/parents` and `/staff` → serve the corresponding HTML asset.
+3. `/parents`, `/staff`, `/class-photos`, and `/class-staff` → serve the corresponding HTML asset.
 4. `/api/*` → `handleApi()`.
 5. Everything else → `env.ASSETS.fetch(request)`. A miss returns `404.html` with status 404 (`assets.not_found_handling: "404-page"`). That page is `noindex`, uses only absolute paths because it is served at any depth, and stays out of the sitemap.
 
@@ -61,7 +62,13 @@ Session is an HMAC-SHA256-signed base64url payload in the `luana_portal` cookie 
 
 **Photo read:** `/api/photos/:id` → session check → group/week authorization → R2 `get` → streamed response.
 
-**Data model:** `parents`/`children` (by `group_key`), `staff`, `login_tokens`, `posts` (by `group_key` + `week_slug` + `post_date`), `albums`/`album_groups`, `photos`, and the `post_photos`/`album_photos` join tables.
+**Class photo portal** (see `docs/class-photos.md`):
+- Staff create a student on `/class-staff`; the Worker generates a login ID (`lu` + 5 digits) and an 8-character password, returns the password once, and stores only `HMAC-SHA256(SESSION_SECRET, salt + password)`. **Rotating `SESSION_SECRET` invalidates every student password**, not just sessions.
+- Student login is `POST /api/auth/password` with `audience: "student"`. The session has `role: "student"`, the student id, and the password version. `activeStudent()` re-reads the row on every request, so a reset password, class change, or deactivation applies immediately. Ten wrong passwords lock that login for 15 minutes.
+- Class uploads (`POST /api/staff/class-posts`) reuse the summer photo pipeline via `storeUploadedPhoto()`. One `posts` row per class per day: `group_key` is the class key (`peekaboo`, `preschool`, `kinder`, `afterschool`), `week_slug` is `"class"`, id is `class-<key>-<date>`.
+- **Expiry:** every class photo gets `photos.expires_at` = upload time + 60 days (`CLASS_PHOTO_RETENTION_DAYS`). Reads filter on it, and the `scheduled` handler (cron `30 18 * * *` UTC = 03:30 JST) deletes expired objects from R2, then their rows, then empty class posts. Summer photos have `expires_at` NULL and are never touched.
+
+**Data model:** `parents`/`children` (by `group_key`), `staff`, `login_tokens`, `posts` (by `group_key` + `week_slug` + `post_date`), `albums`/`album_groups`, `photos` (with nullable `expires_at`), the `post_photos`/`album_photos` join tables, and `students` (login, class list, password hash, lockout state).
 
 ## Coding Standards & Conventions
 
@@ -80,11 +87,12 @@ Session is an HMAC-SHA256-signed base64url payload in the `luana_portal` cookie 
 ## Build, Test & Run Commands
 
 ```bash
-# Full test suite (34 tests)
+# Full test suite (58 tests)
 node --test tests/*.test.mjs
 
-# Syntax checks (both required by CI)
+# Syntax checks (the first and last are required by CI)
 node --check portal.js
+node --check class-portal.js
 node --input-type=module --check < worker.js
 
 # Deployment package validation
@@ -118,7 +126,7 @@ There is no linter or formatter. Do not introduce one without being asked.
 - **Do not unpin the Wrangler version.** Both CI and the deploy scripts use `wrangler@4.114.0` exactly.
 - **Do not place anything sensitive in the repo root.** `assets.directory` is `"."`, so a new file is public by default. Anything private must be added to **both** `.assetsignore` and `.gitignore`. `.codex-tools/`, `.face-blur-models/`, `.face-blur-review/`, and `summer-raw/` are already excluded — never commit or deploy them.
 - **Never use `2>&1` or pipe a native command's stderr in PowerShell.** PS 5.1 wraps stderr lines as `NativeCommandError`, which trips `$ErrorActionPreference = "Stop"` and aborts `deploy-clean.ps1` mid-run even on exit code 0.
-- **Never link to, index, or sitemap `/parents` or `/staff`.** Keep `<meta name="robots" content="noindex,nofollow">` on both login pages and keep them out of public links and the sitemap. Allow crawling of the login pages so search engines can read `noindex`; do not block them in `robots.txt`. Private API data and photos must remain protected by authentication and authorization.
+- **Never link to, index, or sitemap `/parents`, `/staff`, `/class-photos`, or `/class-staff`.** Keep `<meta name="robots" content="noindex,nofollow">` on all four login pages and keep them out of public links and the sitemap. Allow crawling of the login pages so search engines can read `noindex`; do not block them in `robots.txt`. Private API data and photos must remain protected by authentication and authorization.
 - **Do not add `Review` or `AggregateRating` schema** to any page — self-published reviews of your own organization violate Google's structured-data guidelines. Reviews belong on the Google Business Profile.
 - **Do not add `Offer`/price schema to a page that does not visibly display those prices.** Prices live on `fees.html` only.
 - **Lighthouse SEO 92 is expected, not a defect.** The lone failure is Cloudflare's injected `Content-Signal` directive, which Lighthouse does not recognize. Do not "fix" it by disabling Cloudflare's managed `robots.txt` — that block also denies GPTBot, Google-Extended, Bytespider, Amazonbot, Applebot-Extended, and meta-externalagent.

@@ -16,7 +16,7 @@ const publicPages = [
   "summer.html"
 ];
 
-const privatePages = ["parents.html", "staff.html"];
+const privatePages = ["parents.html", "staff.html", "class-photos.html", "class-staff.html"];
 
 async function source(path) {
   return readFile(new URL(`../${path}`, import.meta.url), "utf8");
