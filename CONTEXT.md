@@ -4,7 +4,7 @@ Master technical reference for AI assistants working in this repository.
 
 ## System Overview & Core Purpose
 
-Japanese-language marketing site for Luana English School, a children's English school in Fuchu, Tokyo, covering its preschool, kinder, afterschool, and summer programs. It also hosts a credential-gated parent/staff portal where staff upload class photos and parents view only the albums their access codes unlock. There are two portals: the Summer 2026 one (`/parents`, `/staff`, week codes) and the year-round class photo one (`/class-photos`, `/class-staff`, one login per student, photos deleted 60 days after upload).
+Japanese-language marketing site for Luana English School, a children's English school in Fuchu, Tokyo, covering its preschool, kinder, afterschool, and summer programs. It also hosts a credential-gated parent/staff portal where staff upload class photos and parents view only the albums their access codes unlock. There are two portals: the Summer 2026 one (`/parents`, `/staff`, week codes) and the year-round student photo one (`/class-photos`, `/class-staff`, one login per student, each family sees only their own child's monthly album, and a new month replaces the previous one).
 
 ## Tech Stack & Tooling
 
@@ -24,10 +24,10 @@ Japanese-language marketing site for Luana English School, a children's English 
 | `*.html` (root) | All site pages, flat, no `src/`. Public: `index`, `summer`, `kinder`, `preschool`, `afterschool`, `fees`, `gallery`, `newsletter`, `privacy`. Private: `parents`, `staff`, `class-photos`, `class-staff`. |
 | `worker.js` | Entire backend — routing, auth, API, photo pipeline. Single file, ~1000 lines. |
 | `portal.js` / `portal.css` | Client for both parent and staff portals; branches on `document.body.dataset.app`. |
-| `class-portal.js` / `class-portal.css` | Client for the class photo portal (`data-app="class"` and `"class-staff"`). Loaded **after** `portal.js` and reuses its `api()`, gallery, and escaping helpers; wrapped in an IIFE so it adds no globals. |
+| `class-portal.js` / `class-portal.css` | Client for the student photo portal (`data-app="class"` and `"class-staff"`). Loaded **after** `portal.js` and reuses its `api()`, gallery, and escaping helpers; wrapped in an IIFE so it adds no globals. |
 | `site.js` / `site.css` / `summer.css` | Public-site behavior and styling. |
 | `migrations/` | Numbered D1 SQL migrations (`001_`…`005_`), applied manually. |
-| `tests/` | `parent-portal-auth.test.mjs` (summer portal Worker behavior), `class-portal.test.mjs` (student logins, class albums, expiry), `site-structure.test.mjs` (HTML/SEO invariants). |
+| `tests/` | `parent-portal-auth.test.mjs` (summer portal Worker behavior), `class-portal.test.mjs` (student logins, monthly albums, replacement and expiry), `site-structure.test.mjs` (HTML/SEO invariants). |
 | `scripts/` | `deploy-clean.ps1` (prod), `deploy-staging.ps1`, `dev.ps1`. |
 | `docs/` | `deployment.md`, `parent-portal-setup.md`, `class-photos.md`, `summer-page-project.md`. |
 | `photos/`, `images/`, `videos/`, `pdfs/` | Public media served directly. |
@@ -62,11 +62,11 @@ Session is an HMAC-SHA256-signed base64url payload in the `luana_portal` cookie 
 
 **Photo read:** `/api/photos/:id` → session check → group/week authorization → R2 `get` → streamed response.
 
-**Class photo portal** (see `docs/class-photos.md`):
-- Staff create a student on `/class-staff`; the Worker generates a login ID (`lu` + 5 digits) and an 8-character password, returns the password once, and stores only `HMAC-SHA256(SESSION_SECRET, salt + password)`. **Rotating `SESSION_SECRET` invalidates every student password**, not just sessions.
-- Student login is `POST /api/auth/password` with `audience: "student"`. The session has `role: "student"`, the student id, and the password version. `activeStudent()` re-reads the row on every request, so a reset password, class change, or deactivation applies immediately. Ten wrong passwords lock that login for 15 minutes.
-- Class uploads (`POST /api/staff/class-posts`) reuse the summer photo pipeline via `storeUploadedPhoto()`. One `posts` row per class per day: `group_key` is the class key (`peekaboo`, `preschool`, `kinder`, `afterschool`), `week_slug` is `"class"`, id is `class-<key>-<date>`.
-- **Expiry:** every class photo gets `photos.expires_at` = upload time + 60 days (`CLASS_PHOTO_RETENTION_DAYS`). Reads filter on it, and the `scheduled` handler (cron `30 18 * * *` UTC = 03:30 JST) deletes expired objects from R2, then their rows, then empty class posts. Summer photos have `expires_at` NULL and are never touched.
+**Student photo portal** (see `docs/class-photos.md`):
+- Staff create a student on `/class-staff`; the Worker generates a login ID (`lu` + 5 digits) and an 8-character password, returns the password once, and stores only `HMAC-SHA256(SESSION_SECRET, salt + password)`. **Rotating `SESSION_SECRET` invalidates every student password**, not just sessions. A student's `class_keys` are only a staff-side filter; they grant no access.
+- Student login is `POST /api/auth/password` with `audience: "student"`. The session has `role: "student"`, the student id, and the password version. `activeStudent()` re-reads the row on every request, so a reset password or deactivation applies immediately. Ten wrong passwords lock that login for 15 minutes.
+- Albums: one `posts` row per student per month. `group_key` is `student:<id>`, `week_slug` is `"student"`, `post_date` is the first of the month, id is `student-<id>-<YYYY-MM>`. Uploads (`POST /api/staff/student-albums`) reuse the summer photo pipeline via `storeUploadedPhoto()`.
+- **Expiry:** after a successful upload to month M, `expireStudentPhotosStatement()` sets `expires_at = now` on that student's photos in months before M. Uploads to a month older than the newest visible one are refused (409). Each photo also gets a 90-day backstop (`STUDENT_PHOTO_MAX_DAYS`). Deleting a student expires all their photos. Reads filter on `expires_at`, and the `scheduled` handler (cron `30 18 * * *` UTC = 03:30 JST) deletes expired objects from R2, then their rows, then empty student posts. Summer photos have `expires_at` NULL and are never touched.
 
 **Data model:** `parents`/`children` (by `group_key`), `staff`, `login_tokens`, `posts` (by `group_key` + `week_slug` + `post_date`), `albums`/`album_groups`, `photos` (with nullable `expires_at`), the `post_photos`/`album_photos` join tables, and `students` (login, class list, password hash, lockout state).
 
@@ -87,7 +87,7 @@ Session is an HMAC-SHA256-signed base64url payload in the `luana_portal` cookie 
 ## Build, Test & Run Commands
 
 ```bash
-# Full test suite (58 tests)
+# Full test suite (61 tests)
 node --test tests/*.test.mjs
 
 # Syntax checks (the first and last are required by CI)

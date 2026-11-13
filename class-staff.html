@@ -6,8 +6,8 @@
 <link rel="stylesheet" href="/site.css">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex,nofollow">
-<title>Class Photos Staff | Luana English School</title>
-<meta name="description" content="Luana English School staff dashboard for class photos and student logins.">
+<title>Student Photos Staff | Luana English School</title>
+<meta name="description" content="Luana English School staff dashboard for student photo albums and logins.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;600;700;800&family=Nunito:wght@400;600;700;800&display=swap">
@@ -19,13 +19,13 @@
   <section class="portal-hero">
     <a class="portal-logo" href="/" aria-label="Luana English School home">
       <img src="/images/optimized/logo-128.webp?v=20260814-transparent" alt="" width="72" height="72">
-      <span>Luana Class Photos Staff</span>
+      <span>Luana Student Photos Staff</span>
     </a>
     <div class="portal-hero-grid">
       <div>
-        <p class="portal-kicker">Class photos dashboard</p>
-        <h1>Share class photos with families.</h1>
-        <p class="portal-lead">Upload photos by class and day. Families sign in with their child&apos;s login, and every photo is deleted automatically 60 days after upload.</p>
+        <p class="portal-kicker">Student photos dashboard</p>
+        <h1>Share each child&apos;s photos with their family.</h1>
+        <p class="portal-lead">At the end of each month, upload each student&apos;s photos. Their family signs in with the student&apos;s login and sees only that child&apos;s album. When the next month is uploaded, the previous month is deleted automatically.</p>
       </div>
       <form class="login-card" id="class-staff-login" hidden>
         <h2>Staff login</h2>
@@ -43,11 +43,11 @@
   <section class="portal-content" id="class-staff-app" hidden>
     <div class="portal-toolbar">
       <div>
-        <p class="portal-kicker">Class tools</p>
-        <h2>Class photos</h2>
+        <p class="portal-kicker">Student tools</p>
+        <h2>Student photos</h2>
       </div>
       <div class="portal-actions">
-        <button type="button" data-class-view="manage" class="is-active">Photo days</button>
+        <button type="button" data-class-view="manage" class="is-active">Albums</button>
         <button type="button" data-class-view="upload">Add photos</button>
         <button type="button" data-class-view="students">Student logins</button>
         <button type="button" id="class-staff-signout">Sign out</button>
@@ -62,8 +62,8 @@
       <div class="manage-heading">
         <div>
           <p class="portal-kicker">Staff view</p>
-          <h2 id="class-manage-title">Photos by class and day</h2>
-          <p>Each class has one collection per day. Photos disappear for families, and are deleted from storage, 60 days after they were uploaded.</p>
+          <h2 id="class-manage-title">Albums by student</h2>
+          <p>Each student has one album per month. Uploading a new month deletes the previous month. An album that is never replaced is deleted 90 days after upload.</p>
         </div>
         <button type="button" id="class-refresh">Refresh</button>
       </div>
@@ -78,22 +78,23 @@
     <form class="upload-panel" id="class-upload-form" data-class-panel="upload" hidden>
       <div class="panel-intro">
         <h3>Add photos</h3>
-        <p>Photos added to the same class and date collect together. Only upload photos that are fine for every family in that class to see.</p>
+        <p>Choose a student, select their photos, and upload. Repeat for each child. Only that student&apos;s family can see them.</p>
       </div>
       <div class="class-field-row">
         <label>
           Class
-          <select name="class" id="class-upload-class" required></select>
+          <select id="class-upload-class-filter"></select>
         </label>
         <label>
-          Date taken
-          <input name="date" id="class-upload-date" type="date" required>
+          Student
+          <select name="student" id="class-upload-student" required></select>
         </label>
       </div>
       <label>
-        Caption (optional)
-        <input name="title" type="text" maxlength="80" placeholder="e.g. Pumpkin carving">
+        Month
+        <select name="month" id="class-upload-month" required></select>
       </label>
+      <p class="class-upload-warning" id="class-upload-warning" hidden></p>
       <label class="drop-zone">
         <input name="photos" type="file" accept="image/*" multiple required>
         <span>Tap to select photos</span>
@@ -113,7 +114,7 @@
         <div>
           <p class="portal-kicker">Family access</p>
           <h2 id="class-students-title">Student logins</h2>
-          <p>Each student gets one login to share with their family. It opens the photos for the classes ticked here.</p>
+          <p>Each student gets one login to share with their family. It opens only that student&apos;s photos. Classes are used to find students quickly when uploading.</p>
         </div>
       </div>
 
@@ -159,7 +160,7 @@
   <section class="album-browser" id="album-browser">
     <header class="album-browser-header">
       <div>
-        <p>Luana Class Photos</p>
+        <p>Luana Student Photos</p>
         <h2 id="album-browser-title">All photos</h2>
         <span id="album-browser-count"></span>
       </div>

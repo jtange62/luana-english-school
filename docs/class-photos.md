@@ -1,31 +1,44 @@
-# Class Photo Portal
+# Student Photo Portal
 
-Year-round photo sharing for enrolled families. Separate from the Summer 2026
-portal (`/parents`, `/staff`), which is unchanged.
+Monthly photo albums for enrolled families: each family sees only their own
+child's photos. Separate from the Summer 2026 portal (`/parents`, `/staff`),
+which is unchanged.
 
 ## How it works
 
-- `/class-staff` — staff dashboard (same staff password as `/staff`).
-  - **Add photos:** pick a class and the date taken, optionally add a caption, upload.
-    Photos for the same class and date collect into one day.
-  - **Photo days:** review, delete single photos, or delete a whole day.
+- `/class-staff`: staff dashboard (same staff password as `/staff`).
   - **Student logins:** add a student, tick their classes, get a login ID and password.
-- `/class-photos` — family page (Japanese). Families sign in with the student's
-  login ID and password, browse their class's photos, and save them one at a time
-  or up to 10 together.
-- Every class photo is deleted **60 days after it was uploaded**. The page stops
-  serving it at that moment; a nightly job (03:30 JST) then removes the file from
-  R2 and its database rows. Each day on the family page shows its last viewing date.
+    Classes are only used to find students quickly when uploading.
+  - **Add photos:** at the end of the month, choose a student (filter by class),
+    choose the month (this month or last month), select that child's photos, and
+    upload. Repeat for each child.
+  - **Albums:** one card per student per month; add more, delete single photos,
+    or delete the whole album.
+- `/class-photos`: family page (Japanese). Families sign in with the student's
+  login ID and password, see that child's album, and save photos one at a time or
+  up to 10 together.
+
+## When photos are deleted
+
+- **A new month replaces the old one.** Once a photo for a newer month is uploaded
+  for a student, that student's earlier months stop being visible immediately.
+  The staff page warns before that happens. It only happens after the new photo
+  has uploaded successfully, so a failed upload never empties an album.
+- **Backstop:** an album that is never replaced (a student who left, say) is
+  deleted 90 days after upload (`STUDENT_PHOTO_MAX_DAYS` in `worker.js`).
+- **Deleting a student** deletes all of their photos as well as the login.
+- Photos stop being visible at once; the files are removed from R2 by the nightly
+  job at 03:30 JST.
+- Staff cannot add photos to a month older than the one the family can already see.
 
 ## Access rules
 
-- One login per student. It unlocks every class ticked for that student, and
-  nothing else. A kinder student who stays for afterschool gets both ticked.
+- One login per student. It opens only that student's albums.
 - The password is shown **once**, when the login is created or reset. Only a keyed
   hash is stored, so nobody can look it up later. If a family loses it, use
   **New password**; the old password and every device signed in with it stop working.
-- **Deactivate** blocks a login immediately without deleting it (for a student on
-  leave). **Delete** removes it for good. Neither touches photos.
+- **Deactivate** blocks a login immediately without deleting anything (a student
+  on leave). **Delete** removes the login and the student's photos for good.
 - Ten wrong passwords in a row lock that login for 15 minutes.
 - A signed-in device stays signed in for 30 days.
 
@@ -50,9 +63,5 @@ No new secrets are needed.
 - **Do not rotate `SESSION_SECRET` casually.** Student passwords are hashed with
   it, so changing it invalidates every student password as well as every session.
   After a rotation, issue new passwords from **Student logins**.
-- Classes are defined once, in `CLASS_GROUPS` in `worker.js`. Add a class there.
-- The retention period is `CLASS_PHOTO_RETENTION_DAYS` in `worker.js`. The family
-  page and the staff page also state "60" in their copy; change those with it.
-- Everyone in a class sees every photo uploaded to that class. Only upload photos
-  that are fine for all of those families to see.
+- Classes are defined once, in `CLASS_GROUPS` in `worker.js`.
 - Summer 2026 photos have no expiry date and are never deleted by the nightly job.

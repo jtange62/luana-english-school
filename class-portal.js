@@ -1,45 +1,25 @@
-// Class photo portal: /class-photos (families) and /class-staff (staff).
+// Student photo portal: /class-photos (families) and /class-staff (staff).
+// Each family sees only their own child's monthly album.
 // Loaded after portal.js and reuses its api(), gallery and escaping helpers.
 (function () {
   const kind = document.body.dataset.app;
-  const SOON_DAYS = 7;
 
   function byId(id) {
     return document.getElementById(id);
   }
 
-  // The server stops serving a photo at the exact expiry time, so the last
-  // full day families can rely on is the day before.
-  function lastAvailableDay(expiresAt) {
-    const date = new Date(expiresAt);
-    if (Number.isNaN(date.getTime())) return null;
-    date.setDate(date.getDate() - 1);
-    return date;
+  function monthValue(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
   }
 
-  function daysLeft(expiresAt) {
-    return Math.floor((new Date(expiresAt).getTime() - Date.now()) / 86400000);
+  function japaneseMonth(month) {
+    const [year, number] = month.split("-");
+    return `${year}年${Number(number)}月`;
   }
 
-  function japaneseDay(date, withWeekday) {
-    return new Intl.DateTimeFormat("ja-JP", {
-      month: "long",
-      day: "numeric",
-      ...(withWeekday ? { weekday: "short" } : {})
-    }).format(date);
-  }
-
-  function englishDay(date, withWeekday) {
-    return new Intl.DateTimeFormat("en", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      ...(withWeekday ? { weekday: "short" } : {})
-    }).format(date);
-  }
-
-  function parseDay(dateText) {
-    return new Date(`${dateText}T00:00:00`);
+  function englishMonth(month) {
+    return new Intl.DateTimeFormat("en", { month: "long", year: "numeric" })
+      .format(new Date(`${month}-01T00:00:00`));
   }
 
   // ---------- Families ----------
@@ -49,12 +29,9 @@
     const login = byId("class-login");
     const note = byId("class-login-note");
     const app = byId("class-app");
-    const tabs = byId("class-tabs");
     const list = byId("class-post-list");
     const feedNote = byId("class-feed-note");
     const defaultNote = note.textContent;
-    let feed = null;
-    let selectedClass = "";
 
     setupLightbox();
 
@@ -65,59 +42,35 @@
       note.textContent = message || defaultNote;
     }
 
-    function renderTabs() {
-      const classes = feed.student.classes;
-      tabs.hidden = classes.length < 2;
-      tabs.innerHTML = "";
-      if (classes.length < 2) return;
-      [{ key: "", labelJa: "すべて" }, ...classes].forEach(entry => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = entry.labelJa;
-        button.classList.toggle("is-active", entry.key === selectedClass);
-        button.setAttribute("aria-pressed", String(entry.key === selectedClass));
-        button.addEventListener("click", () => {
-          selectedClass = entry.key;
-          renderTabs();
-          renderPosts();
-        });
-        tabs.append(button);
-      });
-    }
-
-    function renderPosts() {
-      const posts = feed.posts.filter(post => !selectedClass || post.classKey === selectedClass);
+    function renderAlbums(albums) {
       list.innerHTML = "";
-      if (!posts.length) {
-        list.innerHTML = `<p class="class-empty">現在ご覧いただける写真はありません。<br>新しい写真が掲載されるまで、しばらくお待ちください。</p>`;
+      if (!albums.length) {
+        list.innerHTML = `<p class="class-empty">現在ご覧いただける写真はありません。<br>写真は毎月末に掲載します。掲載まで、しばらくお待ちください。</p>`;
         return;
       }
-      posts.forEach(post => {
+      albums.forEach(album => {
         const card = document.createElement("article");
-        const lastDay = post.firstExpiresAt ? lastAvailableDay(post.firstExpiresAt) : null;
-        const soon = post.firstExpiresAt ? daysLeft(post.firstExpiresAt) < SOON_DAYS : false;
         card.className = "post-card";
         card.innerHTML = `
           <div class="post-text">
-            <p class="post-date">${escapeText(japaneseDay(parseDay(post.date), true))}</p>
-            <h3>${escapeText(post.title || `${post.classLabelJa}の様子`)}</h3>
+            <h3>${escapeText(japaneseMonth(album.month))}の写真</h3>
             <ul class="class-post-meta">
-              <li>${escapeText(post.classLabelJa)}</li>
-              <li>${post.photos.length}枚</li>
-              ${lastDay ? `<li class="${soon ? "is-expiring" : ""}">${soon ? "まもなく公開終了：" : ""}${escapeText(japaneseDay(lastDay, false))}まで</li>` : ""}
+              <li>${album.photos.length}枚</li>
+              <li>翌月分の掲載まで公開</li>
             </ul>
           </div>
           <div class="photo-grid"></div>
         `;
-        appendPhotoGrid(card, post.photos.map(photo => ({ ...photo, alt: "クラスの写真" })));
+        appendPhotoGrid(card, album.photos.map(photo => ({ ...photo, alt: "お子さまの写真" })));
         list.append(card);
       });
     }
 
     async function loadFeed() {
       feedNote.textContent = "";
+      let feed;
       try {
-        feed = await api("/api/class/feed");
+        feed = await api("/api/student/feed");
       } catch (error) {
         if (error.data?.setupRequired) {
           check.hidden = true;
@@ -140,10 +93,8 @@
       app.hidden = false;
       byId("class-greeting").textContent = feed.student.name
         ? `${feed.student.name} さんのご家族へ`
-        : "クラス写真";
-      if (!feed.student.classes.some(entry => entry.key === selectedClass)) selectedClass = "";
-      renderTabs();
-      renderPosts();
+        : "フォトアルバム";
+      renderAlbums(feed.albums || []);
     }
 
     login.addEventListener("submit", async event => {
@@ -178,7 +129,6 @@
 
     byId("class-signout").addEventListener("click", async () => {
       await api("/api/auth/signout", { method: "POST" }).catch(() => {});
-      feed = null;
       list.innerHTML = "";
       showLogin();
     });
@@ -202,13 +152,17 @@
     const uploadBar = byId("class-upload-bar");
     const uploadLabel = byId("class-upload-label");
     const uploadSubmit = byId("class-upload-submit");
+    const uploadClassFilter = byId("class-upload-class-filter");
+    const uploadStudent = byId("class-upload-student");
+    const uploadMonth = byId("class-upload-month");
+    const uploadWarning = byId("class-upload-warning");
     const studentForm = byId("student-form");
     const studentFormNote = byId("student-form-note");
     const studentList = byId("student-list");
     const studentListNote = byId("student-list-note");
     const credentialCard = byId("credential-card");
     let classes = [];
-    let posts = [];
+    let albums = [];
     let students = [];
     let editingStudentId = "";
     let lastCredential = null;
@@ -230,16 +184,19 @@
       });
     }
 
-    function fillClassControls() {
-      const options = classes.map(entry =>
+    function classOptions(allLabel) {
+      return `<option value="">${escapeText(allLabel)}</option>` + classes.map(entry =>
         `<option value="${escapeAttribute(entry.key)}">${escapeText(entry.label)}</option>`
       ).join("");
+    }
+
+    function fillClassControls() {
       const previousFilter = manageFilter.value;
-      const previousUpload = byId("class-upload-class").value;
-      manageFilter.innerHTML = `<option value="">All classes</option>${options}`;
+      const previousUploadFilter = uploadClassFilter.value;
+      manageFilter.innerHTML = classOptions("All classes");
       manageFilter.value = previousFilter;
-      byId("class-upload-class").innerHTML = options;
-      if (previousUpload) byId("class-upload-class").value = previousUpload;
+      uploadClassFilter.innerHTML = classOptions("All classes");
+      uploadClassFilter.value = previousUploadFilter;
       const checked = new Set(
         [...document.querySelectorAll("#student-class-options input:checked")].map(input => input.value)
       );
@@ -251,47 +208,99 @@
       `).join("");
     }
 
-    // ----- Photo days -----
+    function fillMonthOptions() {
+      const now = new Date();
+      const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const current = monthValue(now);
+      const last = monthValue(previous);
+      const chosen = uploadMonth.value || current;
+      uploadMonth.innerHTML = [current, last].map(month =>
+        `<option value="${month}">${escapeText(englishMonth(month))}</option>`
+      ).join("");
+      uploadMonth.value = [current, last].includes(chosen) ? chosen : current;
+    }
 
-    function renderPosts() {
-      const visible = posts.filter(post => !manageFilter.value || post.classKey === manageFilter.value);
+    function fillStudentPicker() {
+      const previous = uploadStudent.value;
+      const filter = uploadClassFilter.value;
+      const choices = students.filter(student =>
+        student.status === "active" && (!filter || student.classes.includes(filter))
+      );
+      uploadStudent.innerHTML = choices.length
+        ? choices.map(student =>
+          `<option value="${escapeAttribute(student.id)}">${escapeText(student.name)}</option>`
+        ).join("")
+        : `<option value="">No active students${filter ? " in this class" : ""}</option>`;
+      if (choices.some(student => student.id === previous)) uploadStudent.value = previous;
+      updateUploadWarning();
+    }
+
+    // Tell staff before they upload that a new month will remove the old one.
+    function updateUploadWarning() {
+      const studentId = uploadStudent.value;
+      const month = uploadMonth.value;
+      const existing = albums.filter(album => album.student.id === studentId);
+      const older = existing.filter(album => album.month < month);
+      const newer = existing.filter(album => album.month > month);
+      uploadWarning.hidden = true;
+      uploadSubmit.disabled = uploading;
+      if (newer.length) {
+        uploadWarning.textContent = `This student already has an album for ${englishMonth(newer[0].month)}. Choose that month instead.`;
+        uploadWarning.hidden = false;
+        uploadSubmit.disabled = true;
+      } else if (older.length) {
+        const count = older.reduce((total, album) => total + album.photos.length, 0);
+        uploadWarning.textContent = `Uploading to ${englishMonth(month)} will delete this student's ${englishMonth(older[0].month)} album (${count} photo${count === 1 ? "" : "s"}). The family will no longer be able to see it.`;
+        uploadWarning.hidden = false;
+      }
+    }
+
+    // ----- Albums -----
+
+    function renderAlbums() {
+      const visible = albums.filter(album => !manageFilter.value || album.student.classes.includes(manageFilter.value));
       manageList.innerHTML = "";
       if (!visible.length) {
-        manageList.innerHTML = `<p class="class-empty">No class photos here yet. Use &ldquo;Add photos&rdquo; to upload some.</p>`;
+        manageList.innerHTML = `<p class="class-empty">No albums here yet. Use &ldquo;Add photos&rdquo; to upload some.</p>`;
         return;
       }
-      visible.forEach(post => {
+      visible.forEach(album => {
         const card = document.createElement("article");
-        const expired = post.firstExpiresAt ? daysLeft(post.firstExpiresAt) < 0 : false;
-        const lastDay = post.firstExpiresAt ? lastAvailableDay(post.firstExpiresAt) : null;
         card.className = "class-day-card";
         card.innerHTML = `
           <div class="class-day-heading">
             <div>
-              <h3>${escapeText(post.classLabel)} · ${escapeText(englishDay(parseDay(post.date), true))}</h3>
-              <p>${post.title ? `${escapeText(post.title)} · ` : ""}${post.photos.length} photo${post.photos.length === 1 ? "" : "s"}${
-                lastDay ? ` · ${expired ? "expired, deleted at the next nightly cleanup" : `families can see these until ${escapeText(englishDay(lastDay, false))}`}` : ""
-              }</p>
+              <h3>${escapeText(album.student.name)} · ${escapeText(englishMonth(album.month))}</h3>
+              <p>${album.photos.length} photo${album.photos.length === 1 ? "" : "s"}${album.student.classes.length ? ` · ${escapeText(album.student.classes.map(classLabel).join(", "))}` : ""}</p>
             </div>
             <div class="class-day-actions">
-              <button type="button" class="is-quiet" data-action="open"${post.photos.length ? "" : " disabled"}>View / delete photos</button>
-              <button type="button" class="is-danger" data-action="delete-day">Delete day</button>
+              <button type="button" class="is-quiet" data-action="add">Add photos</button>
+              <button type="button" class="is-quiet" data-action="open">View / delete photos</button>
+              <button type="button" class="is-danger" data-action="delete-album">Delete album</button>
             </div>
           </div>
           <div class="class-day-thumbs">
-            ${post.photos.slice(0, 8).map(photo => `<img src="${escapeAttribute(photo.thumbnailUrl)}" alt="" loading="lazy" decoding="async">`).join("")}
+            ${album.photos.slice(0, 8).map(photo => `<img src="${escapeAttribute(photo.thumbnailUrl)}" alt="" loading="lazy" decoding="async">`).join("")}
           </div>
         `;
-        card.querySelector("[data-action=open]").addEventListener("click", () => {
-          openGallery(post.photos, null, { action: "delete", onChanged: loadPosts });
+        card.querySelector("[data-action=add]").addEventListener("click", () => {
+          uploadClassFilter.value = "";
+          fillStudentPicker();
+          uploadStudent.value = album.student.id;
+          if ([...uploadMonth.options].some(option => option.value === album.month)) uploadMonth.value = album.month;
+          updateUploadWarning();
+          showPanel("upload");
         });
-        card.querySelector("[data-action=delete-day]").addEventListener("click", async () => {
-          const label = `${post.classLabel}, ${englishDay(parseDay(post.date), false)}`;
-          if (!window.confirm(`Permanently delete all ${post.photos.length} photos for ${label}? This cannot be undone.`)) return;
+        card.querySelector("[data-action=open]").addEventListener("click", () => {
+          openGallery(album.photos, null, { action: "delete", onChanged: loadAlbums });
+        });
+        card.querySelector("[data-action=delete-album]").addEventListener("click", async () => {
+          const label = `${album.student.name}, ${englishMonth(album.month)}`;
+          if (!window.confirm(`Permanently delete all ${album.photos.length} photos for ${label}? This cannot be undone.`)) return;
           manageNote.textContent = "Deleting…";
           try {
-            await api(`/api/staff/posts/${encodeURIComponent(post.id)}`, { method: "DELETE" });
-            await loadPosts();
+            await api(`/api/staff/posts/${encodeURIComponent(album.id)}`, { method: "DELETE" });
+            await loadAlbums();
           } catch (error) {
             manageNote.textContent = error.message;
           }
@@ -300,19 +309,20 @@
       });
     }
 
-    async function loadPosts() {
-      manageNote.textContent = "Loading class photos…";
+    async function loadAlbums() {
+      manageNote.textContent = "Loading albums…";
       try {
-        const data = await api("/api/staff/class-posts");
+        const data = await api("/api/staff/student-albums");
         classes = data.classes || classes;
-        posts = data.posts || [];
+        albums = data.albums || [];
         fillClassControls();
-        renderPosts();
+        renderAlbums();
+        updateUploadWarning();
         manageNote.textContent = "";
       } catch (error) {
         if (error.data?.setupRequired) showSetupBanner("class-staff-setup-banner");
         manageNote.textContent = error.status >= 500
-          ? "Class photos could not be loaded. If this is the first use, migration 005 may not be applied yet."
+          ? "Albums could not be loaded. If this is the first use, migration 005 may not be applied yet."
           : error.message;
       }
     }
@@ -339,9 +349,18 @@
       uploadNote.textContent = files.length ? `${files.length} photo${files.length === 1 ? "" : "s"} selected.` : "";
     });
 
+    uploadClassFilter.addEventListener("change", fillStudentPicker);
+    uploadStudent.addEventListener("change", updateUploadWarning);
+    uploadMonth.addEventListener("change", updateUploadWarning);
+
     uploadForm.addEventListener("submit", async event => {
       event.preventDefault();
       if (uploading) return;
+      const studentId = uploadStudent.value;
+      if (!studentId) {
+        uploadNote.textContent = "Choose a student first. Add them under “Student logins” if they are not listed.";
+        return;
+      }
       const files = [...uploadForm.elements.photos.files];
       const rejected = files.filter(file => !validUploadPhoto(file));
       const accepted = files.filter(file => validUploadPhoto(file));
@@ -349,9 +368,9 @@
         uploadNote.textContent = "Choose JPEG, PNG, WebP, or HEIC photos no larger than 20 MB each.";
         return;
       }
-      const classKey = uploadForm.elements.class.value;
-      const date = uploadForm.elements.date.value;
-      const title = uploadForm.elements.title.value;
+      const month = uploadMonth.value;
+      const studentName = uploadStudent.selectedOptions[0]?.textContent || "this student";
+      if (!uploadWarning.hidden && !window.confirm(uploadWarning.textContent + "\n\nContinue?")) return;
       uploading = true;
       uploadSubmit.disabled = true;
       uploadProgress.hidden = false;
@@ -363,46 +382,45 @@
         uploadLabel.textContent = `${index + 1} / ${accepted.length}`;
         uploadNote.textContent = `Uploading ${file.name}…`;
         const body = new FormData();
-        body.set("class", classKey);
-        body.set("date", date);
-        body.set("title", title);
+        body.set("student", studentId);
+        body.set("month", month);
         body.set("upload_id", newUploadId());
         body.append("photos", file, file.name);
         try {
-          await api("/api/staff/class-posts", { method: "POST", body });
+          await api("/api/staff/student-albums", { method: "POST", body });
         } catch (error) {
           failed.push({ file, message: error.message });
+          if (error.status === 409) break;
         }
         uploadBar.value = index + 1;
       }
       uploading = false;
       uploadSubmit.disabled = false;
       const added = accepted.length - failed.length;
-      const parts = [`${added} photo${added === 1 ? "" : "s"} added to ${classLabel(classKey)}.`];
+      const parts = [`${added} photo${added === 1 ? "" : "s"} added to ${studentName}'s ${englishMonth(month)} album.`];
       if (failed.length) parts.push(`${failed.length} failed (${failed[0].message}). Select them again to retry.`);
       if (rejected.length) parts.push(`${rejected.length} skipped: wrong file type or over 20 MB.`);
       uploadNote.textContent = parts.join(" ");
       if (!failed.length) {
         uploadForm.elements.photos.value = "";
-        uploadForm.elements.title.value = "";
         clearPreview();
         uploadProgress.hidden = true;
       }
-      await loadPosts();
+      await loadAlbums();
     });
 
     // ----- Students -----
 
     function familyMessage(credential) {
       return [
-        "Luana English School クラス写真ページのご案内",
+        "Luana English School フォトアルバムのご案内",
         "",
         `ページ：${credential.url}`,
         `ログインID：${credential.loginId}`,
         `パスワード：${credential.password}`,
         "",
-        "お子さまのクラスの写真をご覧・保存いただけます。",
-        "写真は掲載から60日後に自動的に削除されますので、お早めに保存してください。",
+        "毎月末に、その月のお子さまの写真を掲載します。",
+        "新しい月の写真が掲載されると前の月の写真は削除されますので、お早めに保存してください。",
         "ログインIDとパスワードは、ご家族以外の方には共有しないようお願いいたします。"
       ].join("\n");
     }
@@ -495,11 +513,11 @@
           await changeStudent(student, { status: active ? "inactive" : "active" });
         });
         row.querySelector("[data-action=delete]").addEventListener("click", async () => {
-          if (!window.confirm(`Delete the login for ${student.name}? This cannot be undone. Photos are not affected.`)) return;
+          if (!window.confirm(`Delete ${student.name}? Their login and all of their photos are permanently deleted. This cannot be undone.`)) return;
           studentListNote.textContent = "Deleting…";
           try {
             await api(`/api/staff/students/${encodeURIComponent(student.id)}`, { method: "DELETE" });
-            await loadStudents();
+            await Promise.all([loadStudents(), loadAlbums()]);
           } catch (error) {
             studentListNote.textContent = error.message;
           }
@@ -530,6 +548,7 @@
         students = data.students || [];
         fillClassControls();
         renderStudents();
+        fillStudentPicker();
         studentListNote.textContent = "";
       } catch (error) {
         if (error.data?.setupRequired) showSetupBanner("class-staff-setup-banner");
@@ -566,7 +585,7 @@
           studentFormNote.textContent = "";
         }
         resetStudentForm();
-        await loadStudents();
+        await Promise.all([loadStudents(), loadAlbums()]);
       } catch (error) {
         studentFormNote.textContent = error.message;
       } finally {
@@ -579,15 +598,15 @@
     document.querySelectorAll("[data-class-view]").forEach(button => {
       button.addEventListener("click", () => showPanel(button.dataset.classView));
     });
-    manageFilter.addEventListener("change", renderPosts);
-    byId("class-refresh").addEventListener("click", loadPosts);
-    byId("class-upload-date").value = localDateValue();
+    manageFilter.addEventListener("change", renderAlbums);
+    byId("class-refresh").addEventListener("click", loadAlbums);
+    fillMonthOptions();
 
     async function openDashboard() {
       login.hidden = true;
       app.hidden = false;
       showPanel("manage");
-      await Promise.all([loadPosts(), loadStudents()]);
+      await Promise.all([loadAlbums(), loadStudents()]);
     }
 
     login.addEventListener("submit", async event => {

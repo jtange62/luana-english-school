@@ -35,9 +35,11 @@ const CLASS_GROUPS = [
   { key: "kinder", label: "Kinder", labelJa: "キンダー" },
   { key: "afterschool", label: "Afterschool", labelJa: "アフタースクール" }
 ];
-const CLASS_POST_SLUG = "class";
-const CLASS_PHOTO_RETENTION_DAYS = 60;
-const CLASS_PHOTO_CACHE = "private, max-age=3600";
+const STUDENT_POST_SLUG = "student";
+// A student's monthly album is replaced (expired) when the next month is
+// uploaded. This is only a backstop for students who get no further uploads.
+const STUDENT_PHOTO_MAX_DAYS = 90;
+const STUDENT_PHOTO_CACHE = "private, max-age=3600";
 const STUDENT_PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 const STUDENT_MAX_FAILED_LOGINS = 10;
 const STUDENT_LOCK_MINUTES = 15;
@@ -102,13 +104,13 @@ async function handleApi(request, env, url) {
   if (url.pathname.startsWith("/api/staff/posts/") && request.method === "DELETE") return deleteStaffPost(request, env, url);
   if (url.pathname.startsWith("/api/staff/photos/") && request.method === "DELETE") return deleteStaffPhoto(request, env, url);
   if (url.pathname.startsWith("/api/photos/") && request.method === "GET") return getPhoto(request, env, url);
-  if (url.pathname === "/api/class/feed" && request.method === "GET") return classFeed(request, env);
+  if (url.pathname === "/api/student/feed" && request.method === "GET") return studentFeed(request, env);
   if (url.pathname === "/api/staff/students" && request.method === "GET") return listStudents(request, env);
   if (url.pathname === "/api/staff/students" && request.method === "POST") return createStudent(request, env);
   if (url.pathname.startsWith("/api/staff/students/") && request.method === "PATCH") return updateStudent(request, env, url);
   if (url.pathname.startsWith("/api/staff/students/") && request.method === "DELETE") return deleteStudent(request, env, url);
-  if (url.pathname === "/api/staff/class-posts" && request.method === "GET") return listClassPosts(request, env);
-  if (url.pathname === "/api/staff/class-posts" && request.method === "POST") return createClassPost(request, env);
+  if (url.pathname === "/api/staff/student-albums" && request.method === "GET") return listStudentAlbums(request, env);
+  if (url.pathname === "/api/staff/student-albums" && request.method === "POST") return addStudentAlbumPhotos(request, env);
   return json({ error: "Not found" }, 404);
 }
 
@@ -655,18 +657,17 @@ async function getPhoto(request, env, url) {
     photo = await env.DB.prepare("SELECT r2_key, thumbnail_r2_key, content_type, filename FROM photos WHERE id = ?1").bind(photoId).first();
   } else if (session.role === "student") {
     const student = await activeStudent(env, session);
-    const classPlaceholders = student.classes.map(() => "?").join(",");
     photo = await env.DB.prepare(
       `SELECT DISTINCT ph.r2_key, ph.thumbnail_r2_key, ph.content_type, ph.filename
        FROM photos ph
        JOIN post_photos pp ON pp.photo_id = ph.id
        JOIN posts p ON p.id = pp.post_id
-       WHERE ph.id = ?
+       WHERE ph.id = ?1
          AND p.status = 'published'
-         AND p.week_slug = ?
-         AND ph.expires_at > ?
-         AND p.group_key IN (${classPlaceholders})`
-    ).bind(photoId, CLASS_POST_SLUG, new Date().toISOString(), ...student.classes).first();
+         AND p.week_slug = ?2
+         AND p.group_key = ?3
+         AND ph.expires_at > ?4`
+    ).bind(photoId, STUDENT_POST_SLUG, studentGroupKey(student.id), new Date().toISOString()).first();
   } else {
     const groups = session.groups?.length ? session.groups : await parentGroups(env, session.email);
     const weeks = parentSessionWeeks(session);
@@ -686,8 +687,8 @@ async function getPhoto(request, env, url) {
   }
 
   if (!photo) return json({ error: "Photo not found" }, 404);
-  // Class photos expire, so browsers must not keep them for a year like the summer albums.
-  const cacheControl = session.role === "student" ? CLASS_PHOTO_CACHE : "private, max-age=31536000, immutable";
+  // Student photos expire, so browsers must not keep them for a year like the summer albums.
+  const cacheControl = session.role === "student" ? STUDENT_PHOTO_CACHE : "private, max-age=31536000, immutable";
   const thumbnailRequested = url.searchParams.get("variant") === "thumbnail";
   const shareRequested = url.searchParams.get("share") === "1";
   const objectKey = thumbnailRequested && photo.thumbnail_r2_key ? photo.thumbnail_r2_key : photo.r2_key;
@@ -896,51 +897,51 @@ async function studentLogin(env, body) {
   return sessionResponse(session);
 }
 
-// Re-read the student on every request so a reset password, a class change, or
-// a deactivated login takes effect immediately instead of when the cookie expires.
+// Re-read the student on every request so a reset password or a deactivated
+// login takes effect immediately instead of when the cookie expires.
 async function activeStudent(env, session) {
   if (session.role !== "student" || !session.student) throw authError();
   const row = await env.DB.prepare(
     "SELECT id, login_id, display_name, class_keys, password_version, status FROM students WHERE id = ?1"
   ).bind(session.student).first();
   if (!row || row.status !== "active" || Number(row.password_version) !== Number(session.pv)) throw authError();
-  const classes = validClassKeys(String(row.class_keys || "").split(","));
-  if (!classes.length) throw authError();
-  return { id: row.id, loginId: row.login_id, name: row.display_name, classes };
+  return { id: row.id, loginId: row.login_id, name: row.display_name };
 }
 
-async function classFeed(request, env) {
+function studentGroupKey(studentId) {
+  return `student:${studentId}`;
+}
+
+async function studentFeed(request, env) {
   requireSetup(env, ["DB"]);
   const session = await requireSession(request, env, "student");
   const student = await activeStudent(env, session);
   const now = new Date().toISOString();
-  const classPlaceholders = student.classes.map(() => "?").join(",");
   const posts = await env.DB.prepare(
     `SELECT p.id, p.post_date, p.title, p.group_key
      FROM posts p
      WHERE p.status = 'published'
-       AND p.week_slug = ?
-       AND p.group_key IN (${classPlaceholders})
+       AND p.week_slug = ?1
+       AND p.group_key = ?2
        AND EXISTS (
          SELECT 1 FROM post_photos pp
          JOIN photos ph ON ph.id = pp.photo_id
-         WHERE pp.post_id = p.id AND ph.expires_at > ?
+         WHERE pp.post_id = p.id AND ph.expires_at > ?3
        )
-     ORDER BY p.post_date DESC, p.created_at DESC
-     LIMIT 90`
-  ).bind(CLASS_POST_SLUG, ...student.classes, now).all();
+     ORDER BY p.post_date DESC
+     LIMIT 12`
+  ).bind(STUDENT_POST_SLUG, studentGroupKey(student.id), now).all();
 
   const postIds = posts.results.map(post => post.id);
-  const photos = postIds.length ? await classPhotosForPosts(env, postIds, now) : new Map();
+  const photos = postIds.length ? await studentPhotosForPosts(env, postIds, now) : new Map();
 
   return json({
-    student: { name: student.name, classes: student.classes.map(classSummary) },
-    retentionDays: CLASS_PHOTO_RETENTION_DAYS,
-    posts: posts.results.map(post => classPostSummary(post, photos.get(post.id) || []))
+    student: { name: student.name },
+    albums: posts.results.map(post => albumSummary(post, photos.get(post.id) || []))
   });
 }
 
-async function classPhotosForPosts(env, postIds, activeAfter) {
+async function studentPhotosForPosts(env, postIds, activeAfter) {
   const placeholders = postIds.map(() => "?").join(",");
   const rows = await env.DB.prepare(
     `SELECT pp.post_id, ph.id, ph.filename, ph.expires_at
@@ -965,23 +966,13 @@ async function classPhotosForPosts(env, postIds, activeAfter) {
   return map;
 }
 
-function classPostSummary(post, photos) {
-  const expiries = photos.map(photo => photo.expiresAt).filter(Boolean).sort();
+function albumSummary(post, photos, student = null) {
   return {
     id: post.id,
-    classKey: post.group_key,
-    classLabel: classSummary(post.group_key).label,
-    classLabelJa: classSummary(post.group_key).labelJa,
-    date: post.post_date,
-    title: post.title,
-    firstExpiresAt: expiries[0] || null,
+    month: String(post.post_date || "").slice(0, 7),
+    ...(student ? { student } : {}),
     photos
   };
-}
-
-function classSummary(key) {
-  const group = CLASS_GROUPS.find(entry => entry.key === key);
-  return group ? { ...group } : { key, label: key, labelJa: key };
 }
 
 function validClassKeys(values) {
@@ -1000,7 +991,6 @@ async function listStudents(request, env) {
   ).all();
   return json({
     classes: CLASS_GROUPS,
-    retentionDays: CLASS_PHOTO_RETENTION_DAYS,
     students: rows.results.map(studentSummary)
   });
 }
@@ -1113,47 +1103,78 @@ async function updateStudent(request, env, url) {
   });
 }
 
+// Deleting a student also retires their photos: they are expired at once (so
+// nothing can be served) and the nightly cleanup removes them from storage.
 async function deleteStudent(request, env, url) {
   requireSetup(env, ["DB"]);
   await requireSession(request, env, "staff");
   const studentId = studentIdFromUrl(url);
   if (!studentId) return json({ error: "Student not found" }, 404);
-  await env.DB.prepare("DELETE FROM students WHERE id = ?1").bind(studentId).run();
+  await env.DB.batch([
+    expireStudentPhotosStatement(env, studentId, new Date().toISOString(), null),
+    env.DB.prepare("DELETE FROM students WHERE id = ?1").bind(studentId)
+  ]);
   return json({ ok: true });
 }
 
-async function listClassPosts(request, env) {
+// Expire a student's live photos, optionally only those in months before `beforeDate`.
+function expireStudentPhotosStatement(env, studentId, now, beforeDate) {
+  return env.DB.prepare(
+    `UPDATE photos SET expires_at = ?1
+     WHERE expires_at > ?1
+       AND id IN (
+         SELECT pp.photo_id FROM post_photos pp
+         JOIN posts p ON p.id = pp.post_id
+         WHERE p.week_slug = ?2 AND p.group_key = ?3
+           ${beforeDate ? "AND p.post_date < ?4" : ""}
+       )`
+  ).bind(now, STUDENT_POST_SLUG, studentGroupKey(studentId), ...(beforeDate ? [beforeDate] : []));
+}
+
+async function listStudentAlbums(request, env) {
   requireSetup(env, ["DB"]);
   await requireSession(request, env, "staff");
+  const now = new Date().toISOString();
   const rows = await env.DB.prepare(
-    `SELECT p.id, p.post_date, p.title, p.group_key
+    `SELECT p.id, p.post_date, p.group_key, s.id AS student_id, s.display_name, s.class_keys
      FROM posts p
+     LEFT JOIN students s ON 'student:' || s.id = p.group_key
      WHERE p.week_slug = ?1
-     ORDER BY p.post_date DESC, p.created_at DESC
-     LIMIT 90`
-  ).bind(CLASS_POST_SLUG).all();
+       AND EXISTS (
+         SELECT 1 FROM post_photos pp
+         JOIN photos ph ON ph.id = pp.photo_id
+         WHERE pp.post_id = p.id AND ph.expires_at > ?2
+       )
+     ORDER BY p.post_date DESC, s.display_name COLLATE NOCASE ASC
+     LIMIT 500`
+  ).bind(STUDENT_POST_SLUG, now).all();
   const postIds = rows.results.map(post => post.id);
-  const photos = postIds.length ? await classPhotosForPosts(env, postIds, null) : new Map();
+  const photos = postIds.length ? await studentPhotosForPosts(env, postIds, now) : new Map();
   return json({
     classes: CLASS_GROUPS,
-    retentionDays: CLASS_PHOTO_RETENTION_DAYS,
-    posts: rows.results.map(post => classPostSummary(post, photos.get(post.id) || []))
+    albums: rows.results.map(post => albumSummary(post, photos.get(post.id) || [], {
+      id: post.student_id || String(post.group_key).replace("student:", ""),
+      name: post.display_name || "(deleted student)",
+      classes: validClassKeys(String(post.class_keys || "").split(","))
+    }))
   });
 }
 
-async function createClassPost(request, env) {
+async function addStudentAlbumPhotos(request, env) {
   requireSetup(env, ["DB", "PHOTOS"]);
   const session = await requireSession(request, env, "staff");
   const form = await request.formData();
-  const classKey = validClassKeys([form.get("class")])[0];
-  const date = String(form.get("date") || "").trim();
-  const title = String(form.get("title") || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const studentId = String(form.get("student") || "").trim();
+  const month = String(form.get("month") || "").trim();
   const requestedUploadId = String(form.get("upload_id") || "").trim();
   const uploadId = /^[a-zA-Z0-9_-]{16,100}$/.test(requestedUploadId) ? requestedUploadId : "";
   const files = form.getAll("photos").filter(value => value && typeof value === "object" && value.size);
 
-  if (!classKey) return json({ error: "Choose a class" }, 400);
-  if (!validCalendarDate(date)) return json({ error: "Choose the date the photos were taken" }, 400);
+  const student = studentId
+    ? await env.DB.prepare("SELECT id FROM students WHERE id = ?1").bind(studentId).first()
+    : null;
+  if (!student) return json({ error: "Choose a student" }, 400);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "Choose the month" }, 400);
   if (!files.length) return json({ error: "Add at least one photo" }, 400);
   if (files.length > MAX_DAILY_UPLOAD) {
     return json({ error: `Upload up to ${MAX_DAILY_UPLOAD} photos at a time` }, 400);
@@ -1168,23 +1189,37 @@ async function createClassPost(request, env) {
 
   const now = new Date();
   const nowText = now.toISOString();
-  const expiresAt = new Date(now.getTime() + CLASS_PHOTO_RETENTION_DAYS * 86400000).toISOString();
+  const albumDate = `${month}-01`;
+  const groupKey = studentGroupKey(student.id);
+
+  // Adding to an older month than the family can already see would be deleted
+  // straight away by the replacement rule, so refuse it instead.
+  const newest = await env.DB.prepare(
+    `SELECT MAX(p.post_date) AS newest
+     FROM posts p
+     WHERE p.week_slug = ?1 AND p.group_key = ?2
+       AND EXISTS (
+         SELECT 1 FROM post_photos pp
+         JOIN photos ph ON ph.id = pp.photo_id
+         WHERE pp.post_id = p.id AND ph.expires_at > ?3
+       )`
+  ).bind(STUDENT_POST_SLUG, groupKey, nowText).first();
+  if (newest?.newest && newest.newest > albumDate) {
+    return json({ error: "This student already has photos for a later month. Add these to that month or choose the later month." }, 409);
+  }
+
+  const expiresAt = new Date(now.getTime() + STUDENT_PHOTO_MAX_DAYS * 86400000).toISOString();
   const createdBy = session.email || session.subject || "staff";
-  const postId = `class-${classKey}-${date}`;
+  const postId = `student-${student.id}-${month}`;
   await env.DB.prepare(
     "INSERT OR IGNORE INTO posts (id, group_key, week_slug, post_date, title, body, activities, status, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, '', '', 'published', ?6, ?7, ?8)"
-  ).bind(postId, classKey, CLASS_POST_SLUG, date, title, createdBy, nowText, nowText).run();
-  if (title) {
-    await env.DB.prepare(
-      "UPDATE posts SET title = ?1, updated_at = ?2 WHERE id = ?3"
-    ).bind(title, nowText, postId).run();
-  }
+  ).bind(postId, groupKey, STUDENT_POST_SLUG, albumDate, month, createdBy, nowText, nowText).run();
 
   if (uploadId) {
     const existingUpload = await env.DB.prepare(
       "SELECT id FROM photos WHERE id = ?1 LIMIT 1"
     ).bind(uploadId).first();
-    if (existingUpload) return json({ ok: true, postId, added: 0, duplicate: true, date, expiresAt });
+    if (existingUpload) return json({ ok: true, postId, added: 0, duplicate: true, month });
   }
   const orderRow = await env.DB.prepare(
     "SELECT COALESCE(MAX(sort_order), -1) AS last_order FROM post_photos WHERE post_id = ?1"
@@ -1196,7 +1231,7 @@ async function createClassPost(request, env) {
       files.slice(start, start + UPLOAD_CONCURRENCY).map((file, offset) => storeUploadedPhoto(env, {
         file,
         photoId: uploadId && files.length === 1 ? uploadId : crypto.randomUUID(),
-        keyPrefix: `portal/class/${classKey}/${date}`,
+        keyPrefix: `portal/student/${student.id}/${month}`,
         postId,
         sortOrder: firstSortOrder + start + offset,
         uploadedBy: createdBy,
@@ -1206,7 +1241,11 @@ async function createClassPost(request, env) {
     );
   }
 
-  return json({ ok: true, postId, added: files.length, date, expiresAt });
+  // The new month is in place, so the previous months' photos go now.
+  // Done only after a successful upload, so a failed one never empties the album.
+  await expireStudentPhotosStatement(env, student.id, nowText, albumDate).run();
+
+  return json({ ok: true, postId, added: files.length, month });
 }
 
 // Runs from the daily cron trigger. Storage is removed first: if the database
@@ -1241,15 +1280,9 @@ async function purgeExpiredPhotos(env, now = new Date()) {
 
   await env.DB.prepare(
     "DELETE FROM posts WHERE week_slug = ?1 AND id NOT IN (SELECT post_id FROM post_photos)"
-  ).bind(CLASS_POST_SLUG).run();
-  if (deleted) console.log(JSON.stringify({ message: "Expired class photos deleted", deleted }));
+  ).bind(STUDENT_POST_SLUG).run();
+  if (deleted) console.log(JSON.stringify({ message: "Expired student photos deleted", deleted }));
   return { deleted };
-}
-
-function validCalendarDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function cleanStudentName(value) {
