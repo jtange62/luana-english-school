@@ -795,3 +795,17 @@ test("missing URLs get the branded 404 page, which stays out of search", async (
   const sitemap = await source("sitemap.xml");
   assert.doesNotMatch(sitemap, /404/);
 });
+
+test("retired URLs redirect permanently to pages that exist", async () => {
+  const rules = (await source("_redirects"))
+    .split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"))
+    .map((line) => line.split(/\s+/));
+  assert.ok(rules.some(([from]) => from === "/pdfs/flyers/preschool-afterschool-2026.pdf"),
+    "the removed combined flyer should still land somewhere useful");
+  for (const [from, to, status] of rules) {
+    assert.equal(status, "301", `${from} should be a permanent redirect`);
+    await assert.rejects(stat(from.slice(1)), `${from} is redirected but the file still exists`);
+    const page = to.split("#")[0].slice(1) || "index";
+    await stat(`${page}.html`);
+  }
+});

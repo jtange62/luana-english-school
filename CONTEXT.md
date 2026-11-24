@@ -31,6 +31,7 @@ Japanese-language marketing site for Luana English School, a children's English 
 | `docs/` | `deployment.md`, `parent-portal-setup.md`, `summer-page-project.md`. |
 | `photos/`, `images/`, `videos/`, `pdfs/` | Public media served directly. |
 | `_headers` | Cache-control and security headers for static paths. |
+| `_redirects` | Permanent 301s for retired URLs (e.g. removed flyer PDFs), applied by the asset layer before the Worker. Not served itself. When removing a public file that may be indexed or linked, add a rule here; a test checks each target page exists. |
 | `.assetsignore` | The only thing preventing repo files from being served publicly. Critical. |
 
 ## Architecture & Data Flow

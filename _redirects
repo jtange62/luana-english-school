@@ -1,0 +1,5 @@
+# Permanent redirects for retired URLs, applied by Cloudflare's asset layer.
+# Keep each old address pointing somewhere useful so old links and search results don't 404.
+
+# Combined Preschool/After School flyer, removed 2026-10-28 and replaced by per-class flyers.
+/pdfs/flyers/preschool-afterschool-2026.pdf /newsletter#flyer-heading 301
