@@ -263,19 +263,58 @@ function updateLightbox() {
   const previous = document.getElementById("lightbox-prev");
   const next = document.getElementById("lightbox-next");
   const download = document.getElementById("photo-download");
+  const stage = document.getElementById("lightbox-image-stage");
   const photo = lightboxPhotos[lightboxIndex];
   if (!image || !photo) return;
-  image.src = photo.url;
-  image.alt = photo.alt || "";
+  // Student videos live in Google Drive and play in Drive's own player.
+  const video = photo.kind === "video" && photo.embedUrl;
+  let frame = document.getElementById("lightbox-video");
+  if (video) {
+    if (!frame && stage) {
+      frame = document.createElement("iframe");
+      frame.id = "lightbox-video";
+      frame.className = "lightbox-video";
+      frame.allow = "autoplay; fullscreen";
+      frame.allowFullscreen = true;
+      frame.title = isParentPresentation() ? "動画" : "Video";
+      stage.append(frame);
+    }
+    if (frame) {
+      if (frame.getAttribute("src") !== photo.embedUrl) frame.src = photo.embedUrl;
+      frame.hidden = false;
+    }
+    image.hidden = true;
+    image.removeAttribute("src");
+  } else {
+    if (frame) {
+      frame.hidden = true;
+      frame.removeAttribute("src");
+    }
+    image.hidden = false;
+    image.src = photo.url;
+    image.alt = photo.alt || "";
+  }
   if (download) {
-    download.href = photoUrlWithParameter(photo, "download=1");
+    if (!download.dataset.photoLabel) download.dataset.photoLabel = download.textContent;
+    if (video) {
+      download.href = photo.openUrl || photo.embedUrl;
+      download.removeAttribute("download");
+      download.target = "_blank";
+      download.rel = "noopener";
+      download.textContent = isParentPresentation() ? "動画を開いて保存" : "Open video";
+    } else {
+      download.href = photoUrlWithParameter(photo, "download=1");
+      download.setAttribute("download", "");
+      download.removeAttribute("target");
+      download.textContent = download.dataset.photoLabel;
+    }
   }
   if (counter) counter.textContent = `${lightboxIndex + 1} / ${lightboxPhotos.length}`;
   if (previous) previous.hidden = lightboxPhotos.length < 2;
   if (next) next.hidden = lightboxPhotos.length < 2;
   [lightboxIndex - 1, lightboxIndex + 1].forEach(index => {
     const nearby = lightboxPhotos[(index + lightboxPhotos.length) % lightboxPhotos.length];
-    if (nearby) new Image().src = nearby.url;
+    if (nearby && nearby.kind !== "video") new Image().src = nearby.url;
   });
 }
 
@@ -301,8 +340,8 @@ function appendAlbumBatch() {
     button.type = "button";
     button.className = "album-browser-photo";
     button.dataset.photoIndex = String(index);
-    button.setAttribute("aria-label", `写真 ${index + 1} を開く`);
-    button.innerHTML = `<img src="${escapeAttribute(photo.thumbnailUrl || photo.url)}" alt="${escapeAttribute(photo.alt || "")}" loading="lazy" decoding="async"><span class="album-photo-number">${index + 1}</span><span class="album-photo-check" aria-hidden="true">✓</span>`;
+    button.setAttribute("aria-label", `${photo.kind === "video" ? "動画" : "写真"} ${index + 1} を開く`);
+    button.innerHTML = `<img src="${escapeAttribute(photo.thumbnailUrl || photo.url)}" alt="${escapeAttribute(photo.alt || "")}" loading="lazy" decoding="async">${videoBadge(photo)}<span class="album-photo-number">${index + 1}</span><span class="album-photo-check" aria-hidden="true">✓</span>`;
     let longPressTriggered = false;
     let longPressTimer;
     let pointerStart = null;
@@ -361,6 +400,10 @@ function setAlbumSelectionMode(enabled) {
   else scheduleShareReadiness();
 }
 
+function videoBadge(photo) {
+  return photo.kind === "video" ? `<span class="video-badge" aria-hidden="true">▶</span>` : "";
+}
+
 function validUploadPhoto(file) {
   const supported = UPLOAD_PHOTO_TYPES.has(file.type) || UPLOAD_PHOTO_NAME_PATTERN.test(file.name || "");
   return supported && file.size <= MAX_UPLOAD_PHOTO_BYTES;
@@ -371,6 +414,12 @@ function toggleSelectedPhoto(index) {
   const selectionLimit = albumActionMode === "delete" || isStaffPresentation()
     ? lightboxPhotos.length
     : MAX_SELECTED_PHOTOS;
+  if (albumActionMode !== "delete" && lightboxPhotos[index]?.kind === "video") {
+    if (help) help.textContent = isParentPresentation()
+      ? "動画は1本ずつ開いて保存してください"
+      : "Open videos one at a time to save them";
+    return;
+  }
   if (selectedPhotoIndexes.has(index)) {
     selectedPhotoIndexes.delete(index);
     shareFilePromises.delete(index);
@@ -694,6 +743,7 @@ function closeGallery() {
   albumObserver?.disconnect();
   setAlbumSelectionMode(false);
   document.getElementById("lightbox-image")?.removeAttribute("src");
+  document.getElementById("lightbox-video")?.removeAttribute("src");
   document.getElementById("photo-download")?.removeAttribute("href");
   lightboxReturnFocus?.focus?.();
 }
@@ -807,8 +857,11 @@ function appendPhotoGrid(card, photos) {
     const button = document.createElement("button");
     button.className = "portal-photo";
     button.type = "button";
-    button.setAttribute("aria-label", `${parentView ? "写真を開く" : "Open photo"} ${index + 1}`);
-    button.innerHTML = `<img src="${escapeAttribute(photo.thumbnailUrl || photo.url)}" alt="${escapeAttribute(photo.alt || "")}" loading="lazy" decoding="async">`;
+    const label = photo.kind === "video"
+      ? parentView ? "動画を開く" : "Open video"
+      : parentView ? "写真を開く" : "Open photo";
+    button.setAttribute("aria-label", `${label} ${index + 1}`);
+    button.innerHTML = `<img src="${escapeAttribute(photo.thumbnailUrl || photo.url)}" alt="${escapeAttribute(photo.alt || "")}" loading="lazy" decoding="async">${videoBadge(photo)}`;
     if (index === previewPhotos.length - 1 && photoList.length > previewPhotos.length) {
       button.insertAdjacentHTML("beforeend", `<span class="photo-more">+${photoList.length - previewPhotos.length}</span>`);
     }
