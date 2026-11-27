@@ -45,6 +45,16 @@ const STUDENT_MAX_FAILED_LOGINS = 10;
 const STUDENT_LOCK_MINUTES = 15;
 const EXPIRY_BATCH_SIZE = 40;
 const EXPIRY_MAX_BATCHES = 25;
+const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
+// A multiple of 256 KiB (Drive's rule for resumable pieces), well under the
+// 100 MB Worker request body limit.
+const VIDEO_CHUNK_BYTES = 16 * 1024 * 1024;
+const VIDEO_UPLOAD_HOURS = 24;
+const VIDEO_CONTENT_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm", "video/3gpp", "video/x-m4v", "video/mpeg"]);
+const VIDEO_FILENAME_PATTERN = /\.(?:mp4|mov|m4v|webm|3gp|mpe?g)$/i;
+const GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const DRIVE_FOLDER_NAME = "Luana Student Videos";
+const VIDEO_PLACEHOLDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360"><rect width="480" height="360" fill="#3b3229"/><circle cx="240" cy="180" r="56" fill="#fff" fill-opacity="0.9"/><path d="M223 150v60l50-30z" fill="#3b3229"/></svg>';
 
 export default {
   async fetch(request, env) {
@@ -77,7 +87,8 @@ export default {
       });
       return json({
         error: error.message || "Something went wrong",
-        setupRequired: Boolean(error.setupRequired)
+        setupRequired: Boolean(error.setupRequired),
+        ...(error.videoSetupRequired ? { videoSetupRequired: true } : {})
       }, error.status || 500);
     }
   },
@@ -111,6 +122,12 @@ async function handleApi(request, env, url) {
   if (url.pathname.startsWith("/api/staff/students/") && request.method === "DELETE") return deleteStudent(request, env, url);
   if (url.pathname === "/api/staff/student-albums" && request.method === "GET") return listStudentAlbums(request, env);
   if (url.pathname === "/api/staff/student-albums" && request.method === "POST") return addStudentAlbumPhotos(request, env);
+  if (url.pathname === "/api/staff/videos/status" && request.method === "GET") return videoStatus(request, env);
+  if (url.pathname === "/api/staff/google/connect" && request.method === "GET") return googleConnect(request, env, url);
+  if (url.pathname === "/api/staff/google/callback" && request.method === "GET") return googleCallback(request, env, url);
+  if (url.pathname === "/api/staff/student-videos/start" && request.method === "POST") return startStudentVideo(request, env);
+  if (url.pathname === "/api/staff/student-videos/chunk" && request.method === "PUT") return uploadStudentVideoChunk(request, env, url);
+  if (url.pathname === "/api/staff/student-videos/finish" && request.method === "POST") return finishStudentVideo(request, env);
   return json({ error: "Not found" }, 404);
 }
 
@@ -575,7 +592,7 @@ async function deleteStaffPost(request, env, url) {
   if (!postId) return json({ error: "Post not found" }, 404);
 
   const photos = await env.DB.prepare(
-    `SELECT ph.id, ph.r2_key, ph.thumbnail_r2_key
+    `SELECT ph.id, ph.r2_key, ph.thumbnail_r2_key, ph.drive_file_id
      FROM photos ph
      JOIN post_photos pp ON pp.photo_id = ph.id
      WHERE pp.post_id = ?1`
@@ -592,6 +609,7 @@ async function deleteStaffPost(request, env, url) {
   ]);
 
   await deletePhotoObjects(env, objectKeys, { postId });
+  await deleteDriveFilesLogged(env, photos.results.map(photo => photo.drive_file_id).filter(Boolean), { postId });
 
   return json({ ok: true });
 }
@@ -603,7 +621,7 @@ async function deleteStaffPhoto(request, env, url) {
   if (!photoId) return json({ error: "Photo not found" }, 404);
 
   const photo = await env.DB.prepare(
-    `SELECT ph.r2_key, ph.thumbnail_r2_key, pp.post_id
+    `SELECT ph.r2_key, ph.thumbnail_r2_key, ph.drive_file_id, pp.post_id
      FROM photos ph
      JOIN post_photos pp ON pp.photo_id = ph.id
      WHERE ph.id = ?1`
@@ -628,6 +646,7 @@ async function deleteStaffPhoto(request, env, url) {
     [photo.r2_key, photo.thumbnail_r2_key].filter(Boolean),
     { photoId, postId: photo.post_id }
   );
+  await deleteDriveFilesLogged(env, [photo.drive_file_id].filter(Boolean), { photoId, postId: photo.post_id });
 
   return json({ ok: true });
 }
@@ -654,11 +673,11 @@ async function getPhoto(request, env, url) {
 
   let photo = null;
   if (session.role === "staff") {
-    photo = await env.DB.prepare("SELECT r2_key, thumbnail_r2_key, content_type, filename FROM photos WHERE id = ?1").bind(photoId).first();
+    photo = await env.DB.prepare("SELECT r2_key, thumbnail_r2_key, content_type, filename, media_type, drive_file_id FROM photos WHERE id = ?1").bind(photoId).first();
   } else if (session.role === "student") {
     const student = await activeStudent(env, session);
     photo = await env.DB.prepare(
-      `SELECT DISTINCT ph.r2_key, ph.thumbnail_r2_key, ph.content_type, ph.filename
+      `SELECT DISTINCT ph.r2_key, ph.thumbnail_r2_key, ph.content_type, ph.filename, ph.media_type, ph.drive_file_id
        FROM photos ph
        JOIN post_photos pp ON pp.photo_id = ph.id
        JOIN posts p ON p.id = pp.post_id
@@ -687,6 +706,8 @@ async function getPhoto(request, env, url) {
   }
 
   if (!photo) return json({ error: "Photo not found" }, 404);
+  // A video's only image is its Drive thumbnail; the video itself plays in Drive's player.
+  if (photo.media_type === "video" && photo.drive_file_id) return videoThumbnail(env, photo.drive_file_id);
   // Student photos expire, so browsers must not keep them for a year like the summer albums.
   const cacheControl = session.role === "student" ? STUDENT_PHOTO_CACHE : "private, max-age=31536000, immutable";
   const thumbnailRequested = url.searchParams.get("variant") === "thumbnail";
@@ -944,7 +965,7 @@ async function studentFeed(request, env) {
 async function studentPhotosForPosts(env, postIds, activeAfter) {
   const placeholders = postIds.map(() => "?").join(",");
   const rows = await env.DB.prepare(
-    `SELECT pp.post_id, ph.id, ph.filename, ph.expires_at
+    `SELECT pp.post_id, ph.id, ph.filename, ph.expires_at, ph.media_type, ph.drive_file_id
      FROM post_photos pp
      JOIN photos ph ON ph.id = pp.photo_id
      WHERE pp.post_id IN (${placeholders})
@@ -954,10 +975,16 @@ async function studentPhotosForPosts(env, postIds, activeAfter) {
   const map = new Map();
   rows.results.forEach(row => {
     if (!map.has(row.post_id)) map.set(row.post_id, []);
+    const videoFile = row.media_type === "video" && row.drive_file_id ? encodeURIComponent(row.drive_file_id) : "";
     map.get(row.post_id).push({
       id: row.id,
-      url: `/api/photos/${row.id}`,
+      kind: videoFile ? "video" : "photo",
+      url: videoFile ? `/api/photos/${row.id}?variant=thumbnail` : `/api/photos/${row.id}`,
       thumbnailUrl: `/api/photos/${row.id}?variant=thumbnail`,
+      ...(videoFile ? {
+        embedUrl: `https://drive.google.com/file/d/${videoFile}/preview`,
+        openUrl: `https://drive.google.com/file/d/${videoFile}/view`
+      } : {}),
       filename: row.filename || "",
       alt: "Luana photo",
       expiresAt: row.expires_at || null
@@ -1190,30 +1217,13 @@ async function addStudentAlbumPhotos(request, env) {
   const now = new Date();
   const nowText = now.toISOString();
   const albumDate = `${month}-01`;
-  const groupKey = studentGroupKey(student.id);
 
-  // Adding to an older month than the family can already see would be deleted
-  // straight away by the replacement rule, so refuse it instead.
-  const newest = await env.DB.prepare(
-    `SELECT MAX(p.post_date) AS newest
-     FROM posts p
-     WHERE p.week_slug = ?1 AND p.group_key = ?2
-       AND EXISTS (
-         SELECT 1 FROM post_photos pp
-         JOIN photos ph ON ph.id = pp.photo_id
-         WHERE pp.post_id = p.id AND ph.expires_at > ?3
-       )`
-  ).bind(STUDENT_POST_SLUG, groupKey, nowText).first();
-  if (newest?.newest && newest.newest > albumDate) {
-    return json({ error: "This student already has photos for a later month. Add these to that month or choose the later month." }, 409);
-  }
+  const refusal = await laterMonthRefusal(env, student.id, albumDate, nowText);
+  if (refusal) return refusal;
 
   const expiresAt = new Date(now.getTime() + STUDENT_PHOTO_MAX_DAYS * 86400000).toISOString();
   const createdBy = session.email || session.subject || "staff";
-  const postId = `student-${student.id}-${month}`;
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO posts (id, group_key, week_slug, post_date, title, body, activities, status, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, '', '', 'published', ?6, ?7, ?8)"
-  ).bind(postId, groupKey, STUDENT_POST_SLUG, albumDate, month, createdBy, nowText, nowText).run();
+  const postId = await ensureStudentAlbum(env, student.id, month, createdBy, nowText);
 
   if (uploadId) {
     const existingUpload = await env.DB.prepare(
@@ -1221,10 +1231,7 @@ async function addStudentAlbumPhotos(request, env) {
     ).bind(uploadId).first();
     if (existingUpload) return json({ ok: true, postId, added: 0, duplicate: true, month });
   }
-  const orderRow = await env.DB.prepare(
-    "SELECT COALESCE(MAX(sort_order), -1) AS last_order FROM post_photos WHERE post_id = ?1"
-  ).bind(postId).first();
-  const firstSortOrder = Number(orderRow?.last_order ?? -1) + 1;
+  const firstSortOrder = await nextSortOrder(env, postId);
 
   for (let start = 0; start < files.length; start += UPLOAD_CONCURRENCY) {
     await Promise.all(
@@ -1257,17 +1264,26 @@ async function purgeExpiredPhotos(env, now = new Date()) {
   let deleted = 0;
   for (let batch = 0; batch < EXPIRY_MAX_BATCHES; batch += 1) {
     const expired = await env.DB.prepare(
-      `SELECT id, r2_key, thumbnail_r2_key
+      `SELECT id, r2_key, thumbnail_r2_key, drive_file_id
        FROM photos
        WHERE expires_at IS NOT NULL AND expires_at <= ?1
        LIMIT ${EXPIRY_BATCH_SIZE}`
     ).bind(cutoff).all();
     if (!expired.results.length) break;
 
-    const objectKeys = expired.results.flatMap(photo => [photo.r2_key, photo.thumbnail_r2_key].filter(Boolean));
+    // A video whose Drive file could not be deleted keeps its row (it is
+    // already unreadable) so tomorrow's run tries again.
+    const driveFailed = await deleteDriveFiles(env, expired.results.map(photo => photo.drive_file_id).filter(Boolean));
+    const removable = expired.results.filter(photo => !driveFailed.has(photo.drive_file_id));
+    if (driveFailed.size) {
+      console.error(JSON.stringify({ message: "Drive video cleanup failed; will retry", count: driveFailed.size }));
+    }
+
+    const objectKeys = removable.flatMap(photo => [photo.r2_key, photo.thumbnail_r2_key].filter(Boolean));
     if (objectKeys.length) await env.PHOTOS.delete(objectKeys);
 
-    const ids = expired.results.map(photo => photo.id);
+    const ids = removable.map(photo => photo.id);
+    if (!ids.length) break;
     const placeholders = ids.map((_, index) => `?${index + 1}`).join(",");
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM album_photos WHERE photo_id IN (${placeholders})`).bind(...ids),
@@ -1275,7 +1291,7 @@ async function purgeExpiredPhotos(env, now = new Date()) {
       env.DB.prepare(`DELETE FROM photos WHERE id IN (${placeholders})`).bind(...ids)
     ]);
     deleted += ids.length;
-    if (expired.results.length < EXPIRY_BATCH_SIZE) break;
+    if (driveFailed.size || expired.results.length < EXPIRY_BATCH_SIZE) break;
   }
 
   await env.DB.prepare(
@@ -1283,6 +1299,523 @@ async function purgeExpiredPhotos(env, now = new Date()) {
   ).bind(STUDENT_POST_SLUG).run();
   if (deleted) console.log(JSON.stringify({ message: "Expired student photos deleted", deleted }));
   return { deleted };
+}
+
+// Adding to an older month than the family can already see would be deleted
+// straight away by the replacement rule, so refuse it instead.
+async function laterMonthRefusal(env, studentId, albumDate, nowText) {
+  const newest = await env.DB.prepare(
+    `SELECT MAX(p.post_date) AS newest
+     FROM posts p
+     WHERE p.week_slug = ?1 AND p.group_key = ?2
+       AND EXISTS (
+         SELECT 1 FROM post_photos pp
+         JOIN photos ph ON ph.id = pp.photo_id
+         WHERE pp.post_id = p.id AND ph.expires_at > ?3
+       )`
+  ).bind(STUDENT_POST_SLUG, studentGroupKey(studentId), nowText).first();
+  if (newest?.newest && newest.newest > albumDate) {
+    return json({ error: "This student already has photos for a later month. Add these to that month or choose the later month." }, 409);
+  }
+  return null;
+}
+
+async function ensureStudentAlbum(env, studentId, month, createdBy, nowText) {
+  const postId = `student-${studentId}-${month}`;
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO posts (id, group_key, week_slug, post_date, title, body, activities, status, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, '', '', 'published', ?6, ?7, ?8)"
+  ).bind(postId, studentGroupKey(studentId), STUDENT_POST_SLUG, `${month}-01`, month, createdBy, nowText, nowText).run();
+  return postId;
+}
+
+async function nextSortOrder(env, postId) {
+  const orderRow = await env.DB.prepare(
+    "SELECT COALESCE(MAX(sort_order), -1) AS last_order FROM post_photos WHERE post_id = ?1"
+  ).bind(postId).first();
+  return Number(orderRow?.last_order ?? -1) + 1;
+}
+
+async function studentAlbumPost(env, studentId, month, createdBy, nowText) {
+  const postId = await ensureStudentAlbum(env, studentId, month, createdBy, nowText);
+  return { postId, sortOrder: await nextSortOrder(env, postId) };
+}
+
+// ---------- Student videos (Google Drive) ----------
+//
+// Videos are stored in a folder in the school's own Google Drive, not in R2.
+// Drive converts every video so it plays on any phone, makes the thumbnail,
+// and has no practical size limit. Each video is one `photos` row with
+// media_type 'video', an empty r2_key, and drive_file_id set, so it follows
+// exactly the same album, replacement, and expiry rules as a photo.
+//
+// The Drive connection is made once from /class-staff ("Connect Google
+// Drive"). The refresh token is kept in the `settings` table, encrypted with
+// a key derived from SESSION_SECRET, so rotating SESSION_SECRET means
+// connecting again.
+//
+// Uploads go browser -> Worker -> Drive in VIDEO_CHUNK_BYTES pieces through a
+// Drive resumable upload session, because one Worker request body is capped
+// at 100 MB. The session URL travels back to the browser only inside a
+// signed token, so the Worker forwards pieces to nowhere but Google.
+
+let googleTokenCache = null;
+
+function googleConfigured(env) {
+  return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+}
+
+function googleRedirectUri(url) {
+  return `${url.origin}/api/staff/google/callback`;
+}
+
+async function getSetting(env, key) {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?1").bind(key).first();
+  return row?.value || "";
+}
+
+function putSettingStatement(env, key, value) {
+  return env.DB.prepare(
+    "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+  ).bind(key, value, new Date().toISOString());
+}
+
+async function settingsKey(env) {
+  const material = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`settings-key:${env.SESSION_SECRET}`));
+  return crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+async function encryptSetting(env, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await settingsKey(env), new TextEncoder().encode(value));
+  return `${base64urlBytes(iv)}.${base64urlBytes(new Uint8Array(data))}`;
+}
+
+async function decryptSetting(env, value) {
+  const [iv, data] = String(value || "").split(".");
+  if (!iv || !data) return "";
+  try {
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: bytesFromBase64url(iv) },
+      await settingsKey(env),
+      bytesFromBase64url(data)
+    );
+    return new TextDecoder().decode(plain);
+  } catch {
+    return "";
+  }
+}
+
+function bytesFromBase64url(value) {
+  const padded = value.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+  return Uint8Array.from(atob(padded), character => character.charCodeAt(0));
+}
+
+// Signed, expiring tokens for the OAuth state and upload sessions. The purpose
+// is part of the signed text, so one kind can never be replayed as another or
+// as a session cookie.
+async function signToken(env, purpose, payload) {
+  const encoded = base64url(JSON.stringify(payload));
+  return `${encoded}.${await hmac(env.SESSION_SECRET, `${purpose}:${encoded}`)}`;
+}
+
+async function verifyToken(env, purpose, value) {
+  const [encoded, signature] = String(value || "").split(".");
+  if (!encoded || !signature) return null;
+  const expected = await hmac(env.SESSION_SECRET, `${purpose}:${encoded}`);
+  if (!(await constantEqual(expected, signature))) return null;
+  let payload = null;
+  try {
+    payload = JSON.parse(atobUrl(encoded));
+  } catch {
+    return null;
+  }
+  if (!payload || !(payload.exp > Math.floor(Date.now() / 1000))) return null;
+  return payload;
+}
+
+async function googleConnection(env) {
+  if (!googleConfigured(env)) return null;
+  const [encryptedToken, folderId] = await Promise.all([
+    getSetting(env, "google_refresh_token"),
+    getSetting(env, "google_drive_folder_id")
+  ]);
+  const refreshToken = await decryptSetting(env, encryptedToken);
+  if (!refreshToken || !folderId) return null;
+  return { refreshToken, folderId };
+}
+
+function driveError(message, status = 502, extra = {}) {
+  const error = new Error(message);
+  error.status = status;
+  Object.assign(error, extra);
+  return error;
+}
+
+async function googleAccessToken(env, refreshToken) {
+  if (googleTokenCache?.refreshToken === refreshToken && googleTokenCache.expiresAt > Date.now() + 60000) {
+    return googleTokenCache.token;
+  }
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token"
+    })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    console.error(JSON.stringify({ message: "Google token refresh failed", status: response.status, error: data.error || "" }));
+    throw data.error === "invalid_grant"
+      ? driveError("Google Drive needs to be connected again", 503, { videoSetupRequired: true })
+      : driveError("Google Drive is not answering right now. Try again in a few minutes.");
+  }
+  googleTokenCache = {
+    token: data.access_token,
+    expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000,
+    refreshToken
+  };
+  return data.access_token;
+}
+
+async function requireDrive(env) {
+  const connection = await googleConnection(env);
+  if (!connection) throw driveError("Videos are not turned on yet", 503, { videoSetupRequired: true });
+  return { ...connection, token: await googleAccessToken(env, connection.refreshToken) };
+}
+
+function driveFetch(drive, path, options = {}) {
+  return fetch(`https://www.googleapis.com${path}`, {
+    ...options,
+    headers: { authorization: `Bearer ${drive.token}`, ...(options.headers || {}) }
+  });
+}
+
+function validVideoUpload(type, filename) {
+  return VIDEO_CONTENT_TYPES.has(type) || VIDEO_FILENAME_PATTERN.test(filename || "");
+}
+
+function videoContentType(type, filename) {
+  if (VIDEO_CONTENT_TYPES.has(type)) return type;
+  if (/\.mov$/i.test(filename)) return "video/quicktime";
+  if (/\.webm$/i.test(filename)) return "video/webm";
+  if (/\.3gp$/i.test(filename)) return "video/3gpp";
+  if (/\.mpe?g$/i.test(filename)) return "video/mpeg";
+  return "video/mp4";
+}
+
+function cleanVideoFilename(value) {
+  return String(value || "")
+    .split(/[\\/]/)
+    .pop()
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, 120) || "video.mp4";
+}
+
+function validDriveSessionUri(value) {
+  try {
+    const uri = new URL(value);
+    return uri.protocol === "https:" &&
+      uri.hostname === "www.googleapis.com" &&
+      uri.pathname === "/upload/drive/v3/files" &&
+      uri.searchParams.get("uploadType") === "resumable" &&
+      Boolean(uri.searchParams.get("upload_id"));
+  } catch {
+    return false;
+  }
+}
+
+async function videoStatus(request, env) {
+  requireSetup(env, ["DB"]);
+  await requireSession(request, env, "staff");
+  const configured = googleConfigured(env);
+  const connected = configured && Boolean(await googleConnection(env).catch(() => null));
+  return json({ configured, connected, maxBytes: MAX_VIDEO_BYTES, chunkBytes: VIDEO_CHUNK_BYTES });
+}
+
+async function googleConnect(request, env, url) {
+  requireSetup(env, ["DB", "SESSION_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]);
+  await requireSession(request, env, "staff");
+  const state = await signToken(env, "google-state", {
+    exp: Math.floor(Date.now() / 1000) + 900,
+    nonce: crypto.randomUUID()
+  });
+  const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  auth.search = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID,
+    redirect_uri: googleRedirectUri(url),
+    response_type: "code",
+    scope: GOOGLE_DRIVE_SCOPE,
+    access_type: "offline",
+    prompt: "consent",
+    state
+  }).toString();
+  return Response.redirect(auth.toString(), 302);
+}
+
+async function googleCallback(request, env, url) {
+  requireSetup(env, ["DB", "SESSION_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]);
+  await requireSession(request, env, "staff");
+  const back = status => Response.redirect(`${url.origin}/class-staff?drive=${status}`, 302);
+  if (url.searchParams.get("error")) return back("cancelled");
+  const code = url.searchParams.get("code");
+  if (!code || !(await verifyToken(env, "google-state", url.searchParams.get("state")))) return back("failed");
+
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: googleRedirectUri(url),
+      grant_type: "authorization_code"
+    })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    console.error(JSON.stringify({ message: "Google connect failed", status: response.status, error: data.error || "" }));
+    return back("failed");
+  }
+  const refreshToken = data.refresh_token || await decryptSetting(env, await getSetting(env, "google_refresh_token"));
+  if (!refreshToken) return back("failed");
+  const drive = { token: data.access_token };
+
+  // Reuse the folder if this Google account can still see it; otherwise make a new one.
+  let folderId = await getSetting(env, "google_drive_folder_id");
+  if (folderId) {
+    const existing = await driveFetch(drive, `/drive/v3/files/${encodeURIComponent(folderId)}?fields=id,trashed`);
+    const folder = existing.ok ? await existing.json() : null;
+    if (!folder || folder.trashed) folderId = "";
+  }
+  if (!folderId) {
+    const created = await driveFetch(drive, "/drive/v3/files?fields=id", {
+      method: "POST",
+      headers: { "content-type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: "application/vnd.google-apps.folder" })
+    });
+    const folder = created.ok ? await created.json() : null;
+    if (!folder?.id) {
+      console.error(JSON.stringify({ message: "Google Drive folder creation failed", status: created.status }));
+      return back("failed");
+    }
+    folderId = folder.id;
+  }
+
+  await env.DB.batch([
+    putSettingStatement(env, "google_refresh_token", await encryptSetting(env, refreshToken)),
+    putSettingStatement(env, "google_drive_folder_id", folderId)
+  ]);
+  googleTokenCache = null;
+  return back("connected");
+}
+
+async function startStudentVideo(request, env) {
+  requireSetup(env, ["DB", "SESSION_SECRET"]);
+  await requireSession(request, env, "staff");
+  const body = await request.json().catch(() => ({}));
+  const studentId = String(body.student || "").trim();
+  const month = String(body.month || "").trim();
+  const filename = cleanVideoFilename(body.filename);
+  const type = String(body.type || "").trim();
+  const size = Number(body.size);
+
+  const student = studentId
+    ? await env.DB.prepare("SELECT id FROM students WHERE id = ?1").bind(studentId).first()
+    : null;
+  if (!student) return json({ error: "Choose a student" }, 400);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "Choose the month" }, 400);
+  if (!validVideoUpload(type, filename)) return json({ error: "Videos must be MP4, MOV, or WebM files" }, 400);
+  if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_VIDEO_BYTES) {
+    return json({ error: "Each video must be smaller than 2 GB" }, 400);
+  }
+  const refusal = await laterMonthRefusal(env, student.id, `${month}-01`, new Date().toISOString());
+  if (refusal) return refusal;
+
+  const drive = await requireDrive(env);
+  const contentType = videoContentType(type, filename);
+  const response = await driveFetch(drive, "/upload/drive/v3/files?uploadType=resumable&fields=id", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json; charset=UTF-8",
+      "x-upload-content-type": contentType,
+      "x-upload-content-length": String(size)
+    },
+    body: JSON.stringify({ name: `${month} ${filename}`, parents: [drive.folderId] })
+  });
+  const sessionUri = response.headers.get("location") || "";
+  if (!response.ok || !validDriveSessionUri(sessionUri)) {
+    console.error(JSON.stringify({ message: "Drive upload session failed", status: response.status }));
+    throw driveError("Google Drive did not accept the video. Try again in a few minutes.");
+  }
+  const session = await signToken(env, "video-upload", {
+    uri: sessionUri,
+    student: student.id,
+    month,
+    size,
+    filename,
+    contentType,
+    exp: Math.floor(Date.now() / 1000) + VIDEO_UPLOAD_HOURS * 3600
+  });
+  return json({ ok: true, session, chunkBytes: VIDEO_CHUNK_BYTES });
+}
+
+async function uploadStudentVideoChunk(request, env, url) {
+  requireSetup(env, ["DB", "SESSION_SECRET"]);
+  await requireSession(request, env, "staff");
+  const upload = await verifyToken(env, "video-upload", request.headers.get("x-upload-session"));
+  if (!upload || !validDriveSessionUri(upload.uri)) {
+    return json({ error: "This upload has expired. Choose the video again." }, 410);
+  }
+  const offset = Number(url.searchParams.get("offset"));
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  const end = offset + bytes.byteLength;
+  const last = end === upload.size;
+  if (
+    !Number.isSafeInteger(offset) || offset < 0 || !bytes.byteLength || end > upload.size ||
+    (!last && bytes.byteLength % (256 * 1024) !== 0)
+  ) {
+    return json({ error: "Upload piece is out of range" }, 400);
+  }
+
+  const response = await fetch(upload.uri, {
+    method: "PUT",
+    headers: { "content-range": `bytes ${offset}-${end - 1}/${upload.size}` },
+    // Drive answers 308 "Resume Incomplete" for each piece; it is not a redirect.
+    redirect: "manual",
+    body: bytes
+  });
+  if (response.status === 308) {
+    const range = response.headers.get("range") || "";
+    const received = /bytes=0-(\d+)/.exec(range);
+    return json({ ok: true, done: false, next: received ? Number(received[1]) + 1 : 0 });
+  }
+  if (response.ok) {
+    const data = await response.json().catch(() => ({}));
+    if (!data.id) throw driveError("Google Drive did not finish the video. Try again.");
+    return json({ ok: true, done: true, fileId: data.id });
+  }
+  if (response.status === 404 || response.status === 410) {
+    return json({ error: "This upload has expired. Choose the video again." }, 410);
+  }
+  console.error(JSON.stringify({ message: "Drive upload piece failed", status: response.status }));
+  throw driveError("Part of the video did not upload. Try again.");
+}
+
+async function finishStudentVideo(request, env) {
+  requireSetup(env, ["DB", "SESSION_SECRET"]);
+  const session = await requireSession(request, env, "staff");
+  const body = await request.json().catch(() => ({}));
+  const upload = await verifyToken(env, "video-upload", body.session);
+  if (!upload) return json({ error: "This upload has expired. Choose the video again." }, 410);
+  const fileId = String(body.fileId || "").trim();
+  if (!/^[A-Za-z0-9_-]{10,200}$/.test(fileId)) return json({ error: "Video not found" }, 400);
+
+  const existing = await env.DB.prepare("SELECT id FROM photos WHERE drive_file_id = ?1").bind(fileId).first();
+  if (existing) return json({ ok: true, added: 0, duplicate: true, month: upload.month });
+
+  const drive = await requireDrive(env);
+  const metadata = await driveFetch(drive, `/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,parents,size,trashed`);
+  const file = metadata.ok ? await metadata.json() : null;
+  if (!file || file.trashed || !(file.parents || []).includes(drive.folderId)) {
+    return json({ error: "Video not found" }, 400);
+  }
+
+  const student = await env.DB.prepare("SELECT id FROM students WHERE id = ?1").bind(upload.student).first();
+  const nowText = new Date().toISOString();
+  const albumDate = `${upload.month}-01`;
+  const refusal = student
+    ? await laterMonthRefusal(env, student.id, albumDate, nowText)
+    : json({ error: "Choose a student" }, 400);
+  if (refusal) {
+    await deleteDriveFilesLogged(env, [fileId], { reason: "video upload refused" });
+    return refusal;
+  }
+
+  // The Drive player only works for files anyone with the link can view. The
+  // link is only ever shown to the signed-in family, inside their own album.
+  const permission = await driveFetch(drive, `/drive/v3/files/${encodeURIComponent(fileId)}/permissions?fields=id`, {
+    method: "POST",
+    headers: { "content-type": "application/json; charset=UTF-8" },
+    body: JSON.stringify({ type: "anyone", role: "reader", allowFileDiscovery: false })
+  });
+  if (!permission.ok) {
+    console.error(JSON.stringify({ message: "Drive share permission failed", status: permission.status }));
+    throw driveError("Google Drive could not share the video. Try again.");
+  }
+
+  const createdBy = session.email || session.subject || "staff";
+  const { postId, sortOrder } = await studentAlbumPost(env, student.id, upload.month, createdBy, nowText);
+  const photoId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + STUDENT_PHOTO_MAX_DAYS * 86400000).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO photos (id, r2_key, thumbnail_r2_key, filename, content_type, size_bytes, uploaded_by, created_at, expires_at, media_type, drive_file_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
+    ).bind(photoId, "", null, upload.filename, upload.contentType, Number(file.size || upload.size), createdBy, nowText, expiresAt, "video", fileId),
+    env.DB.prepare(
+      "INSERT INTO post_photos (post_id, photo_id, sort_order) VALUES (?1, ?2, ?3)"
+    ).bind(postId, photoId, sortOrder)
+  ]);
+  await expireStudentPhotosStatement(env, student.id, nowText, albumDate).run();
+  return json({ ok: true, postId, added: 1, month: upload.month });
+}
+
+// Drive's thumbnail appears a little after upload, while Drive processes the
+// video; until then a plain placeholder is shown and not cached for long.
+async function videoThumbnail(env, fileId) {
+  try {
+    const drive = await requireDrive(env);
+    const metadata = await driveFetch(drive, `/drive/v3/files/${encodeURIComponent(fileId)}?fields=thumbnailLink`);
+    const link = metadata.ok ? (await metadata.json()).thumbnailLink : "";
+    if (link) {
+      const image = await fetch(link.replace(/=s\d+$/, "=s640"), { headers: { authorization: `Bearer ${drive.token}` } });
+      if (image.ok) {
+        return new Response(image.body, {
+          headers: {
+            "content-type": image.headers.get("content-type") || "image/jpeg",
+            "cache-control": STUDENT_PHOTO_CACHE
+          }
+        });
+      }
+    }
+  } catch (error) {
+    console.error(JSON.stringify({
+      message: "Video thumbnail failed",
+      error: error instanceof Error ? error.message : String(error)
+    }));
+  }
+  return new Response(VIDEO_PLACEHOLDER_SVG, {
+    headers: { "content-type": "image/svg+xml", "cache-control": "private, max-age=120" }
+  });
+}
+
+// Returns the ids that could not be deleted, so callers can keep their rows and retry.
+async function deleteDriveFiles(env, fileIds) {
+  if (!fileIds.length) return new Set();
+  let drive;
+  try {
+    drive = await requireDrive(env);
+  } catch {
+    return new Set(fileIds);
+  }
+  const failed = new Set();
+  for (const fileId of fileIds) {
+    const response = await driveFetch(drive, `/drive/v3/files/${encodeURIComponent(fileId)}`, { method: "DELETE" })
+      .catch(() => null);
+    if (!response || (!response.ok && response.status !== 404)) failed.add(fileId);
+  }
+  return failed;
+}
+
+async function deleteDriveFilesLogged(env, fileIds, context) {
+  const failed = await deleteDriveFiles(env, fileIds);
+  if (failed.size) {
+    console.error(JSON.stringify({ message: "Drive video cleanup failed", ...context, fileIds: [...failed] }));
+  }
 }
 
 function cleanStudentName(value) {

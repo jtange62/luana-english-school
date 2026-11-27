@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;600;700;800&family=Nunito:wght@400;600;700;800&display=swap">
 <link rel="stylesheet" href="/portal.css">
-<link rel="stylesheet" href="/class-portal.css?v=20261127-ja">
+<link rel="stylesheet" href="/class-portal.css?v=20261127-video">
 </head>
 <body class="portal-body" data-app="class-staff">
 <main class="portal-shell staff-shell" lang="en">
@@ -124,7 +124,7 @@
         <p>Do this at the end of every month, one child at a time.<span class="ja" lang="ja">毎月末に、1人ずつ行います。</span></p>
         <ol class="how-to">
           <li>Choose the child.<span class="ja" lang="ja">お子さまを選びます。</span></li>
-          <li>Tap the box and choose the photos.<span class="ja" lang="ja">下の枠をタップして、写真を選びます。</span></li>
+          <li>Tap the box and choose the photos and videos.<span class="ja" lang="ja">下の枠をタップして、写真や動画を選びます。</span></li>
           <li>Press <strong>Upload photos</strong>. Wait until you see <strong>Done</strong>.<span class="ja" lang="ja">「Upload photos」を押し、「Done」と表示されるまで待ちます。</span></li>
           <li>Then choose the next child.<span class="ja" lang="ja">次のお子さまを選びます。</span></li>
         </ol>
@@ -143,11 +143,15 @@
         Show only one class (you can skip this)
         <select id="class-upload-class-filter"></select>
       </label>
+      <div class="class-video-banner" id="class-video-banner" hidden>
+        <p><strong>Videos are not turned on yet.</strong> Photos work now.<span class="ja" lang="ja">動画はまだ使えません。写真は使えます。</span></p>
+        <a class="drive-button" id="class-video-connect" href="/api/staff/google/connect" hidden>Connect Google Drive (website manager only)</a>
+      </div>
       <p class="class-upload-warning" id="class-upload-warning" hidden></p>
       <label class="drop-zone">
-        <input name="photos" type="file" accept="image/*" multiple required>
-        <span>Tap here to choose photos</span><span class="ja" lang="ja">ここをタップして写真を選ぶ</span>
-        <small>You can choose many photos at one time.</small>
+        <input name="photos" type="file" accept="image/*,video/*" multiple required>
+        <span>Tap here to choose photos or videos</span><span class="ja" lang="ja">ここをタップして写真・動画を選ぶ</span>
+        <small>You can choose many at one time. Videos can take a few minutes to upload.</small>
       </label>
       <div class="preview-grid" id="class-upload-preview"></div>
       <button type="submit" id="class-upload-submit">Upload photos</button>
@@ -213,7 +217,7 @@
   </section>
 </div>
 
-<script src="/portal.js?v=20261113-class1"></script>
-<script src="/class-portal.js?v=20261127-ja"></script>
+<script src="/portal.js?v=20261127-video"></script>
+<script src="/class-portal.js?v=20261127-video"></script>
 </body>
 </html>

@@ -376,3 +376,79 @@
   display: inline;
   margin-left: 6px;
 }
+
+/* Student videos (stored in Google Drive). */
+
+.video-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(30, 24, 18, 0.72);
+  color: #fff;
+  font-size: 1.1rem;
+  line-height: 1;
+  padding-left: 3px;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.lightbox-video {
+  width: min(94vw, 960px);
+  max-height: 80vh;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 8px;
+  background: #000;
+}
+
+.lightbox-video[hidden],
+#lightbox-image[hidden] {
+  display: none;
+}
+
+.preview-video {
+  display: grid;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 8px;
+  background: #3b3229;
+  color: #fff;
+  font-weight: 800;
+}
+
+.class-video-banner {
+  display: grid;
+  gap: 10px;
+  border-radius: 12px;
+  background: #eef3fb;
+  color: #2a3d5c;
+  line-height: 1.6;
+  padding: 12px 14px;
+}
+
+.class-video-banner p {
+  margin: 0;
+}
+
+.drive-button {
+  justify-self: start;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px #b9c8e3;
+  color: #2a3d5c;
+  font-weight: 800;
+  padding: 8px 16px;
+  text-decoration: none;
+}
+
+@media (max-width: 640px) {
+  .lightbox-video {
+    width: 100vw;
+    border-radius: 0;
+  }
+}

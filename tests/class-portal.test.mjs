@@ -13,7 +13,7 @@ const PAST = "2000-01-01T00:00:00.000Z";
 // A tiny in-memory stand-in for the D1 tables the student portal touches.
 // Student albums are posts with week_slug "student" and group_key "student:<id>".
 function studentDb() {
-  const state = { students: [], posts: [], photos: [], statements: [] };
+  const state = { students: [], posts: [], photos: [], statements: [], settings: {} };
   const isoArg = args => args.find(value => /^\d{4}-\d{2}-\d{2}T/.test(String(value)));
   const live = (photo, now) => photo.expires_at && photo.expires_at > now;
   const postFor = photo => state.posts.find(post => post.id === photo.post_id);
@@ -26,6 +26,12 @@ function studentDb() {
         return this;
       },
       async first() {
+        if (sql.includes("FROM settings WHERE key")) {
+          return this.args[0] in state.settings ? { value: state.settings[this.args[0]] } : null;
+        }
+        if (sql.includes("FROM photos WHERE drive_file_id")) {
+          return state.photos.find(photo => photo.drive_file_id === this.args[0]) || null;
+        }
         if (sql.includes("FROM students WHERE login_id")) {
           return state.students.find(student => student.login_id === this.args[0]) || null;
         }
@@ -101,9 +107,15 @@ function studentDb() {
           const [id, group_key, , post_date] = this.args;
           if (!state.posts.some(post => post.id === id)) state.posts.push({ id, group_key, post_date });
         }
+        if (sql.includes("INSERT INTO settings")) {
+          state.settings[this.args[0]] = this.args[1];
+        }
         if (sql.includes("INSERT INTO photos")) {
-          const [id, r2_key, thumbnail_r2_key, , , , , , expires_at] = this.args;
-          state.photos.push({ id, r2_key, thumbnail_r2_key, expires_at: expires_at ?? null, post_id: null });
+          const [id, r2_key, thumbnail_r2_key, , , , , , expires_at, media_type, drive_file_id] = this.args;
+          state.photos.push({
+            id, r2_key, thumbnail_r2_key, expires_at: expires_at ?? null, post_id: null,
+            ...(media_type ? { media_type, drive_file_id } : {})
+          });
         }
         if (sql.includes("INSERT INTO post_photos")) {
           state.photos.find(photo => photo.id === this.args[1]).post_id = this.args[0];
@@ -389,4 +401,200 @@ test("the portal script is a valid classic script", async () => {
   const source = await readFile(new URL("../class-portal.js", import.meta.url), "utf8");
   assert.doesNotThrow(() => new vm.Script(source, { filename: "class-portal.js" }));
   assert.doesNotMatch(source, /^\s*(?:import|export)\s/m);
+});
+
+
+// ---------- Videos (Google Drive) ----------
+
+function driveEnvironment() {
+  return { ...environment(), GOOGLE_CLIENT_ID: "client-id", GOOGLE_CLIENT_SECRET: "client-secret" };
+}
+
+// A stand-in for the Google endpoints the Worker calls. Each call is recorded.
+function fakeGoogle({ deleteStatus = 204 } = {}) {
+  const calls = [];
+  const received = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === "string" ? input : input.url);
+    const method = (init.method || "GET").toUpperCase();
+    calls.push({ method, url: url.toString() });
+    const reply = (body, status = 200, headers = {}) => new Response(
+      body === null ? null : JSON.stringify(body),
+      { status, headers: { "content-type": "application/json", ...headers } }
+    );
+    if (url.hostname === "oauth2.googleapis.com") {
+      return reply({ access_token: "access-token", refresh_token: "refresh-token", expires_in: 3600 });
+    }
+    if (url.pathname === "/drive/v3/files" && method === "POST") return reply({ id: "folder-123" });
+    if (url.pathname === "/upload/drive/v3/files" && method === "POST") {
+      return reply({}, 200, {
+        location: "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id&upload_id=session-1"
+      });
+    }
+    if (url.pathname === "/upload/drive/v3/files" && method === "PUT") {
+      const [, start, end, total] = /bytes (\d+)-(\d+)\/(\d+)/.exec(init.headers["content-range"]).map(Number);
+      received.push([start, end]);
+      return end + 1 < total
+        ? new Response(null, { status: 308, headers: { range: `bytes=0-${end}` } })
+        : reply({ id: "drive-video-0001" });
+    }
+    if (url.pathname.endsWith("/permissions")) return reply({ id: "anyone" });
+    if (url.pathname.startsWith("/drive/v3/files/") && method === "DELETE") return reply(null, deleteStatus);
+    if (url.pathname.startsWith("/drive/v3/files/")) {
+      return reply({ id: "drive-video-0001", parents: ["folder-123"], size: "10", thumbnailLink: "" });
+    }
+    return realFetch(input, init);
+  };
+  return { calls, received, restore: () => { globalThis.fetch = realFetch; } };
+}
+
+async function connectDrive(env, cookie) {
+  const connect = await worker.fetch(apiRequest("/api/staff/google/connect", { headers: { cookie } }), env);
+  const state = new URL(connect.headers.get("location")).searchParams.get("state");
+  const callback = await worker.fetch(apiRequest(
+    `/api/staff/google/callback?code=auth-code&state=${encodeURIComponent(state)}`,
+    { headers: { cookie } }
+  ), env);
+  return { connect, callback };
+}
+
+async function uploadVideo(env, cookie, studentId, month, bytes) {
+  const start = await post(env, "/api/staff/student-videos/start",
+    { student: studentId, month, filename: "clip.mov", size: bytes.byteLength, type: "video/quicktime" }, cookie);
+  assert.equal(start.response.status, 200);
+  const session = (await start.response.json()).session;
+  let offset = 0;
+  let fileId = "";
+  while (!fileId) {
+    const response = await worker.fetch(apiRequest(`/api/staff/student-videos/chunk?offset=${offset}`, {
+      method: "PUT",
+      headers: { cookie, "x-upload-session": session },
+      body: bytes.slice(offset, offset + 16 * 1024 * 1024)
+    }), env);
+    const result = await response.json();
+    if (result.done) fileId = result.fileId;
+    else offset = result.next;
+  }
+  return post(env, "/api/staff/student-videos/finish", { session, fileId }, cookie);
+}
+
+async function runCleanup(env) {
+  const pending = [];
+  await worker.scheduled({}, env, { waitUntil: promise => pending.push(promise) });
+  await Promise.all(pending);
+}
+
+test("videos stay off until Google Drive is connected", async () => {
+  const env = environment();
+  const cookie = await staffCookie(env);
+  const data = await createStudent(env);
+  const status = await worker.fetch(apiRequest("/api/staff/videos/status", { headers: { cookie } }), env);
+  const { configured, connected } = await status.json();
+  assert.deepEqual({ configured, connected }, { configured: false, connected: false });
+  const start = await post(env, "/api/staff/student-videos/start",
+    { student: data.student.id, month: "2026-11", filename: "a.mp4", size: 10, type: "video/mp4" }, cookie);
+  assert.equal(start.response.status, 503);
+  assert.equal((await start.response.json()).videoSetupRequired, true);
+});
+
+test("connecting Drive asks Google only for the files it creates, and checks the state", async () => {
+  const env = driveEnvironment();
+  const cookie = await staffCookie(env);
+  const google = fakeGoogle();
+  try {
+    const signedOut = await worker.fetch(apiRequest("/api/staff/google/connect"), env);
+    assert.equal(signedOut.status, 401);
+
+    const forged = await worker.fetch(apiRequest(
+      "/api/staff/google/callback?code=x&state=forged.state", { headers: { cookie } }
+    ), env);
+    assert.match(forged.headers.get("location"), /drive=failed$/);
+    assert.equal(env.DB.state.settings.google_refresh_token, undefined);
+
+    const { connect, callback } = await connectDrive(env, cookie);
+    const auth = new URL(connect.headers.get("location"));
+    assert.equal(auth.hostname, "accounts.google.com");
+    assert.equal(auth.searchParams.get("scope"), "https://www.googleapis.com/auth/drive.file");
+    assert.match(callback.headers.get("location"), /\/class-staff\?drive=connected$/);
+    assert.equal(env.DB.state.settings.google_drive_folder_id, "folder-123");
+    assert.ok(!env.DB.state.settings.google_refresh_token.includes("refresh-token"), "the refresh token is stored encrypted");
+  } finally {
+    google.restore();
+  }
+});
+
+test("a video uploads to Drive in pieces and only that child's family can see it", async () => {
+  const env = driveEnvironment();
+  const cookie = await staffCookie(env);
+  const google = fakeGoogle();
+  try {
+    await connectDrive(env, cookie);
+    const haruto = await createStudent(env, "Haruto");
+    const mio = await createStudent(env, "Mio");
+    const piece = 16 * 1024 * 1024;
+    const bytes = new Uint8Array(piece + 10);
+    const finished = await uploadVideo(env, cookie, haruto.student.id, "2026-11", bytes);
+    assert.equal(finished.response.status, 200);
+    assert.deepEqual(google.received, [[0, piece - 1], [piece, bytes.byteLength - 1]]);
+    assert.ok(google.calls.some(call => call.url.endsWith("/drive-video-0001/permissions?fields=id")));
+
+    const harutoFeed = await feed(env, (await studentLogin(env, haruto.student.loginId, haruto.password)).cookie);
+    const [video] = harutoFeed.body.albums[0].photos;
+    assert.equal(video.kind, "video");
+    assert.equal(video.embedUrl, "https://drive.google.com/file/d/drive-video-0001/preview");
+    const mioFeed = await feed(env, (await studentLogin(env, mio.student.loginId, mio.password)).cookie);
+    assert.equal(mioFeed.body.albums.length, 0);
+
+    const forged = await post(env, "/api/staff/student-videos/finish", { session: "bad", fileId: "drive-video-0001" }, cookie);
+    assert.equal(forged.response.status, 410);
+    assert.equal(env.DB.state.photos.filter(photo => photo.drive_file_id).length, 1);
+  } finally {
+    google.restore();
+  }
+});
+
+test("upload pieces only go to Google, through a signed session", async () => {
+  const env = driveEnvironment();
+  const cookie = await staffCookie(env);
+  const response = await worker.fetch(apiRequest("/api/staff/student-videos/chunk?offset=0", {
+    method: "PUT",
+    headers: { cookie, "x-upload-session": "eyJ1cmkiOiJodHRwczovL2V2aWwuZXhhbXBsZSJ9.forged" },
+    body: new Uint8Array(4)
+  }), env);
+  assert.equal(response.status, 410);
+});
+
+test("expired videos are deleted from Drive, and kept for another try if Drive fails", async () => {
+  const env = driveEnvironment();
+  const cookie = await staffCookie(env);
+  const setup = fakeGoogle();
+  try {
+    await connectDrive(env, cookie);
+  } finally {
+    setup.restore();
+  }
+  env.DB.state.posts.push({ id: "student-a-2026-10", group_key: "student:a", post_date: "2026-10-01" });
+  env.DB.state.photos.push({
+    id: "old-video", post_id: "student-a-2026-10", r2_key: "", thumbnail_r2_key: null,
+    expires_at: PAST, media_type: "video", drive_file_id: "drive-old-0001"
+  });
+
+  const down = fakeGoogle({ deleteStatus: 500 });
+  try {
+    await runCleanup(env);
+  } finally {
+    down.restore();
+  }
+  assert.deepEqual(env.DB.state.photos.map(photo => photo.id), ["old-video"]);
+
+  const up = fakeGoogle({ deleteStatus: 204 });
+  try {
+    await runCleanup(env);
+    assert.ok(up.calls.some(call => call.method === "DELETE" && call.url.endsWith("/drive/v3/files/drive-old-0001")));
+  } finally {
+    up.restore();
+  }
+  assert.deepEqual(env.DB.state.photos, []);
+  assert.deepEqual(env.deletedObjects, []);
 });

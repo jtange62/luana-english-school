@@ -58,10 +58,72 @@ which is unchanged.
 
 No new secrets are needed.
 
+## Videos (Google Drive)
+
+Videos are kept in a **"Luana Student Videos"** folder in the school's Google
+Drive, not in R2. Google converts each video so it plays on any phone or PC and
+makes the thumbnail. Staff choose videos in the same upload box as photos; a
+video counts as one item in the month's album and is replaced, expired, and
+deleted by the same rules as photos (the nightly job deletes the Drive file).
+
+- Each video is shared as **"anyone with the link can view"**, because Drive's
+  player only works that way. The link appears only inside the signed-in
+  family's album, but anyone the family forwards it to can watch it.
+- A new video can take a few minutes to become playable while Drive processes it.
+- Up to 2 GB per video. It uploads in 16 MB pieces, so large phone videos work.
+- Families play a video in the album and save it from Drive ("動画を開いて保存").
+  Videos are not part of "save up to 10 together".
+- If a Drive file cannot be deleted (Drive down, or the connection removed), its
+  row stays hidden and the nightly job tries again the next night.
+
+### Video setup (once)
+
+1. **Google Cloud project.** At <https://console.cloud.google.com/>, signed in
+   with the Google account that owns the storage, create a project (any name),
+   then enable **Google Drive API** (APIs & Services → Library).
+2. **OAuth consent screen** (Google Auth Platform → Branding / Audience):
+   app name "Luana Student Photos", your email as support and developer contact,
+   audience **External**. Under **Audience**, press **Publish app** so it is
+   **In production**. Testing mode stops working after 7 days. The only scope
+   used is `drive.file` (files this app creates), which needs no Google review.
+3. **OAuth client** (Clients → Create client): type **Web application**,
+   authorized redirect URI exactly
+   `https://luanaenglishschool.jp/api/staff/google/callback`.
+   Copy the client ID and client secret.
+4. **Secrets** (from the repo folder, paste each value when asked):
+
+   ```sh
+   npx --yes wrangler@4.114.0 secret put GOOGLE_CLIENT_ID
+   npx --yes wrangler@4.114.0 secret put GOOGLE_CLIENT_SECRET
+   ```
+
+5. **Migration:**
+
+   ```sh
+   npx --yes wrangler@4.114.0 d1 execute luana_parent_portal --remote --file=migrations/006_student_videos.sql
+   ```
+
+6. Deploy with `.\scripts\deploy-clean.ps1`.
+7. Sign in at `/class-staff`, go to **2. Add photos**, and press
+   **Connect Google Drive**. Choose the Google account and allow access. The page
+   comes back with "Google Drive is connected" and the button disappears.
+
+If Google later asks to reconnect (password change, access removed), the
+**Connect Google Drive** button comes back; press it again. The refresh token is
+stored encrypted in the `settings` table with a key derived from `SESSION_SECRET`.
+
+### If Drive does not work out
+
+The fallback is storing videos in R2 like photos: no Google setup, free up to
+10 GB, but some iPhone (HEVC) videos will not play on Android or Windows, and
+each upload would need its own size cap. The `media_type` column already
+separates videos from photos, so this would replace only the Drive calls.
+
 ## Things to know
 
 - **Do not rotate `SESSION_SECRET` casually.** Student passwords are hashed with
   it, so changing it invalidates every student password as well as every session.
-  After a rotation, issue new passwords from **Student logins**.
+  After a rotation, issue new passwords from **Student logins**, and press
+  **Connect Google Drive** again (the Drive token is encrypted with it too).
 - Classes are defined once, in `CLASS_GROUPS` in `worker.js`.
 - Summer 2026 photos have no expiry date and are never deleted by the nightly job.

@@ -11,7 +11,7 @@ Japanese-language marketing site for Luana English School, a children's English 
 - **Runtime:** Cloudflare Workers (`compatibility_date` 2026-07-08, `nodejs_compat` flag). Node.js 24 for tests and tooling.
 - **Dependencies: none.** There is no `package.json`, no `node_modules`, no bundler, no framework, no TypeScript. All JS is hand-written vanilla ES.
 - **CLI:** Wrangler, always pinned — `npx --yes wrangler@4.114.0`.
-- **Storage:** D1 `luana_parent_portal` (binding `DB`), R2 `luana-parent-photos` (binding `PHOTOS`), Cloudflare Images (binding `IMAGES`), static assets (binding `ASSETS`).
+- **Storage:** D1 `luana_parent_portal` (binding `DB`), R2 `luana-parent-photos` (binding `PHOTOS`), Cloudflare Images (binding `IMAGES`), static assets (binding `ASSETS`). Student videos live in the school's Google Drive (Drive API v3 over `fetch`, OAuth `drive.file` scope, secrets `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`).
 - **Email:** Resend HTTP API via `RESEND_API_KEY` + `LOGIN_FROM_EMAIL`; falls back to console logging when unset. Inbound `aloha@`/`info@` use Cloudflare Email Routing.
 - **Testing:** `node:test` + `node:assert/strict`. No test framework.
 - **Analytics:** `gtag` (G-YBX9T1NJEL), loaded asynchronously as soon as the shared public-site script runs.
@@ -26,8 +26,8 @@ Japanese-language marketing site for Luana English School, a children's English 
 | `portal.js` / `portal.css` | Client for both parent and staff portals; branches on `document.body.dataset.app`. |
 | `class-portal.js` / `class-portal.css` | Client for the student photo portal (`data-app="class"` and `"class-staff"`). Loaded **after** `portal.js` and reuses its `api()`, gallery, and escaping helpers; wrapped in an IIFE so it adds no globals. |
 | `site.js` / `site.css` / `summer.css` | Public-site behavior and styling. |
-| `migrations/` | Numbered D1 SQL migrations (`001_`…`005_`), applied manually. |
-| `tests/` | `parent-portal-auth.test.mjs` (summer portal Worker behavior), `class-portal.test.mjs` (student logins, monthly albums, replacement and expiry), `site-structure.test.mjs` (HTML/SEO invariants). |
+| `migrations/` | Numbered D1 SQL migrations (`001_`…`006_`), applied manually. |
+| `tests/` | `parent-portal-auth.test.mjs` (summer portal Worker behavior), `class-portal.test.mjs` (student logins, monthly albums, replacement and expiry, Drive videos with a stubbed `fetch`), `site-structure.test.mjs` (HTML/SEO invariants). |
 | `scripts/` | `deploy-clean.ps1` (prod), `deploy-staging.ps1`, `dev.ps1`. |
 | `docs/` | `deployment.md`, `parent-portal-setup.md`, `class-photos.md`, `summer-page-project.md`. |
 | `photos/`, `images/`, `videos/`, `pdfs/` | Public media served directly. |
@@ -68,8 +68,9 @@ Session is an HMAC-SHA256-signed base64url payload in the `luana_portal` cookie 
 - Student login is `POST /api/auth/password` with `audience: "student"`. The session has `role: "student"`, the student id, and the password version. `activeStudent()` re-reads the row on every request, so a reset password or deactivation applies immediately. Ten wrong passwords lock that login for 15 minutes.
 - Albums: one `posts` row per student per month. `group_key` is `student:<id>`, `week_slug` is `"student"`, `post_date` is the first of the month, id is `student-<id>-<YYYY-MM>`. Uploads (`POST /api/staff/student-albums`) reuse the summer photo pipeline via `storeUploadedPhoto()`.
 - **Expiry:** after a successful upload to month M, `expireStudentPhotosStatement()` sets `expires_at = now` on that student's photos in months before M. Uploads to a month older than the newest visible one are refused (409). Each photo also gets a 90-day backstop (`STUDENT_PHOTO_MAX_DAYS`). Deleting a student expires all their photos. Reads filter on `expires_at`, and the `scheduled` handler (cron `30 18 * * *` UTC = 03:30 JST) deletes expired objects from R2, then their rows, then empty student posts. Summer photos have `expires_at` NULL and are never touched.
+- **Videos** (see `docs/class-photos.md`): a `photos` row with `media_type = 'video'`, empty `r2_key`, and `drive_file_id`. Staff connect Drive once (`/api/staff/google/connect` → callback stores the refresh token AES-GCM-encrypted with a key derived from `SESSION_SECRET`, and creates the folder). Upload: `student-videos/start` opens a Drive resumable session and returns it inside a signed token; the browser sends 16 MB pieces to `student-videos/chunk`, which forwards them only to a validated `www.googleapis.com/upload` URL; `student-videos/finish` checks the file is in our folder, shares it "anyone with the link", and inserts the rows. Families watch in Drive's `/preview` iframe; `/api/photos/:id?variant=thumbnail` proxies Drive's thumbnail. Every delete path, and the nightly purge, deletes the Drive file; the purge keeps a row whose Drive delete failed and retries the next night.
 
-**Data model:** `parents`/`children` (by `group_key`), `staff`, `login_tokens`, `posts` (by `group_key` + `week_slug` + `post_date`), `albums`/`album_groups`, `photos` (with nullable `expires_at`), the `post_photos`/`album_photos` join tables, and `students` (login, class list, password hash, lockout state).
+**Data model:** `parents`/`children` (by `group_key`), `staff`, `login_tokens`, `posts` (by `group_key` + `week_slug` + `post_date`), `albums`/`album_groups`, `photos` (with nullable `expires_at`, plus `media_type` and `drive_file_id` for videos), the `post_photos`/`album_photos` join tables, and `students` (login, class list, password hash, lockout state), and `settings` (key/value: encrypted Google refresh token, Drive folder id).
 
 ## Coding Standards & Conventions
 
@@ -88,7 +89,7 @@ Session is an HMAC-SHA256-signed base64url payload in the `luana_portal` cookie 
 ## Build, Test & Run Commands
 
 ```bash
-# Full test suite (61 tests)
+# Full test suite (67 tests)
 node --test tests/*.test.mjs
 
 # Syntax checks (the first and last are required by CI)
