@@ -12,29 +12,34 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;600;700;800&family=Nunito:wght@400;600;700;800&display=swap">
 <link rel="stylesheet" href="/portal.css">
-<link rel="stylesheet" href="/class-portal.css?v=20261113-student1">
+<link rel="stylesheet" href="/class-portal.css?v=20261127-ja">
 </head>
 <body class="portal-body" data-app="class-staff">
 <main class="portal-shell staff-shell" lang="en">
   <section class="portal-hero">
     <a class="portal-logo" href="/" aria-label="Luana English School home">
       <img src="/images/optimized/logo-128.webp?v=20260814-transparent" alt="" width="72" height="72">
-      <span>Luana Student Photos Staff</span>
+      <span>Luana Student Photos</span>
     </a>
     <div class="portal-hero-grid">
       <div>
-        <p class="portal-kicker">Student photos dashboard</p>
-        <h1>Share each child&apos;s photos with their family.</h1>
-        <p class="portal-lead">At the end of each month, upload each student&apos;s photos. Their family signs in with the student&apos;s login and sees only that child&apos;s album. When the next month is uploaded, the previous month is deleted automatically.</p>
+        <p class="portal-kicker">For staff</p>
+        <h1>Share photos with each family</h1>
+        <ol class="how-to">
+          <li><strong>Add the child.</strong> Do this one time for each child.<span class="ja" lang="ja">お子さまを登録します（1人につき1回だけ）。</span></li>
+          <li><strong>Send the message to the family</strong> on LINE.<span class="ja" lang="ja">ご家族にLINEでメッセージを送ります。</span></li>
+          <li><strong>Every month, add photos</strong> for each child.<span class="ja" lang="ja">毎月、お子さまごとに写真を追加します。</span></li>
+        </ol>
+        <p class="portal-lead">Each family sees only their own child&apos;s photos. When you add photos for a new month, last month&apos;s photos are removed by themselves.<span class="ja" lang="ja">ご家族が見られるのは、自分のお子さまの写真だけです。新しい月の写真を追加すると、前の月の写真は自動で消えます。</span></p>
       </div>
       <form class="login-card" id="class-staff-login" hidden>
-        <h2>Staff login</h2>
-        <p>Use the private staff password. It is the same one as the summer staff page.</p>
+        <h2>Staff sign in</h2>
+        <p>Use the staff password. It is the same password as the summer staff page.<span class="ja" lang="ja">スタッフ用のパスワードを入力してください（夏のスタッフページと同じです）。</span></p>
         <label>
           Password
           <input name="password" type="password" autocomplete="current-password" required placeholder="Staff password">
         </label>
-        <button type="submit">Open dashboard</button>
+        <button type="submit">Sign in</button>
         <p class="form-note" id="class-staff-login-note"></p>
       </form>
     </div>
@@ -43,62 +48,106 @@
   <section class="portal-content" id="class-staff-app" hidden>
     <div class="portal-toolbar">
       <div>
-        <p class="portal-kicker">Student tools</p>
-        <h2>Student photos</h2>
+        <p class="portal-kicker">Choose a step</p>
+        <h2>What do you want to do?</h2><span class="ja" lang="ja">やりたいことを選んでください。</span>
       </div>
       <div class="portal-actions">
-        <button type="button" data-class-view="manage" class="is-active">Albums</button>
-        <button type="button" data-class-view="upload">Add photos</button>
-        <button type="button" data-class-view="students">Student logins</button>
+        <button type="button" data-class-view="students">1. Add a child<small lang="ja">お子さまを登録</small></button>
+        <button type="button" data-class-view="upload">2. Add photos<small lang="ja">写真を追加</small></button>
+        <button type="button" data-class-view="manage">3. See photos<small lang="ja">写真を見る</small></button>
         <button type="button" id="class-staff-signout">Sign out</button>
       </div>
     </div>
 
     <div class="setup-banner" id="class-staff-setup-banner" hidden>
-      Backend setup is not finished yet. Apply migration 005 and deploy before using this page.
+      This page is not ready yet. Please ask the person who made the website.
     </div>
 
-    <section class="manage-panel" data-class-panel="manage" aria-labelledby="class-manage-title">
-      <div class="manage-heading">
-        <div>
-          <p class="portal-kicker">Staff view</p>
-          <h2 id="class-manage-title">Albums by student</h2>
-          <p>Each student has one album per month. Uploading a new month deletes the previous month. An album that is never replaced is deleted 90 days after upload.</p>
-        </div>
-        <button type="button" id="class-refresh">Refresh</button>
+    <section class="manage-panel" data-class-panel="students" aria-labelledby="class-students-title" hidden>
+      <div class="panel-intro">
+        <h3 id="class-students-title">1. Add a child</h3>
+        <p>Do this one time for each child.<span class="ja" lang="ja">1人につき1回だけ行います。</span></p>
+        <ol class="how-to">
+          <li>Write the child&apos;s name.<span class="ja" lang="ja">お子さまの名前を入力します。</span></li>
+          <li>Tick the child&apos;s class.<span class="ja" lang="ja">クラスにチェックを入れます。</span></li>
+          <li>Press <strong>Make login</strong>.<span class="ja" lang="ja">「Make login」を押します。</span></li>
+          <li>Press <strong>Send on LINE</strong> and choose the family.<span class="ja" lang="ja">「Send on LINE」を押して、ご家族を選びます。</span></li>
+        </ol>
       </div>
-      <label class="class-filter">
-        Show
-        <select id="class-manage-filter"></select>
-      </label>
-      <div class="manage-list" id="class-manage-list"></div>
-      <p class="form-note" id="class-manage-note" role="status"></p>
+
+      <form class="student-form" id="student-form">
+        <h3 id="student-form-title">New child</h3>
+        <label>
+          Child&apos;s name
+          <input name="name" type="text" maxlength="60" required placeholder="Example: Haruto S.">
+        </label>
+        <fieldset class="student-classes">
+          <legend>Class</legend>
+          <div id="student-class-options"></div>
+        </fieldset>
+        <div class="student-form-actions">
+          <button type="submit" id="student-submit">Make login</button>
+          <button type="button" id="student-cancel" hidden>Cancel</button>
+        </div>
+        <p class="form-note" id="student-form-note" role="status"></p>
+      </form>
+
+      <div class="credential-card" id="credential-card" hidden>
+        <h3 id="credential-title">Login made</h3>
+        <p><strong>Now send this to the family.</strong><span class="ja" lang="ja">これをご家族に送ってください。</span></p>
+        <ol class="how-to">
+          <li>Press <strong>Send on LINE</strong>.<span class="ja" lang="ja">「Send on LINE」を押します。</span></li>
+          <li>Choose the family and send.<span class="ja" lang="ja">ご家族を選んで送信します。</span></li>
+        </ol>
+        <p class="credential-warning">Send it now. You can see this password only one time. If the family loses it, press <strong>New password</strong> next to the child&apos;s name.<span class="ja" lang="ja">今すぐ送ってください。このパスワードは一度しか表示されません。ご家族がなくした場合は、お子さまの名前の横の「New password」を押してください。</span></p>
+        <dl>
+          <div><dt>Page</dt><dd id="credential-url"></dd></div>
+          <div><dt>Login ID</dt><dd id="credential-login"></dd></div>
+          <div><dt>Password</dt><dd id="credential-password"></dd></div>
+        </dl>
+        <div class="student-form-actions">
+          <a class="line-button" id="credential-line" href="#" target="_blank" rel="noopener">Send on LINE</a>
+          <button type="button" class="is-quiet" id="credential-copy">Copy message</button>
+          <button type="button" class="is-quiet" id="credential-close">Finished</button>
+        </div>
+        <p class="form-note" id="credential-note" role="status"></p>
+      </div>
+
+      <h3 class="class-list-title">Children <small lang="ja">登録済みのお子さま</small></h3>
+      <div class="student-list" id="student-list"></div>
+      <p class="form-note" id="student-list-note" role="status"></p>
     </section>
 
     <form class="upload-panel" id="class-upload-form" data-class-panel="upload" hidden>
       <div class="panel-intro">
-        <h3>Add photos</h3>
-        <p>Choose a student, select their photos, and upload. Repeat for each child. Only that student&apos;s family can see them.</p>
+        <h3>2. Add photos</h3>
+        <p>Do this at the end of every month, one child at a time.<span class="ja" lang="ja">毎月末に、1人ずつ行います。</span></p>
+        <ol class="how-to">
+          <li>Choose the child.<span class="ja" lang="ja">お子さまを選びます。</span></li>
+          <li>Tap the box and choose the photos.<span class="ja" lang="ja">下の枠をタップして、写真を選びます。</span></li>
+          <li>Press <strong>Upload photos</strong>. Wait until you see <strong>Done</strong>.<span class="ja" lang="ja">「Upload photos」を押し、「Done」と表示されるまで待ちます。</span></li>
+          <li>Then choose the next child.<span class="ja" lang="ja">次のお子さまを選びます。</span></li>
+        </ol>
       </div>
       <div class="class-field-row">
         <label>
-          Class
-          <select id="class-upload-class-filter"></select>
-        </label>
-        <label>
-          Student
+          Child
           <select name="student" id="class-upload-student" required></select>
         </label>
+        <label>
+          Month
+          <select name="month" id="class-upload-month" required></select>
+        </label>
       </div>
-      <label>
-        Month
-        <select name="month" id="class-upload-month" required></select>
+      <label class="class-filter">
+        Show only one class (you can skip this)
+        <select id="class-upload-class-filter"></select>
       </label>
       <p class="class-upload-warning" id="class-upload-warning" hidden></p>
       <label class="drop-zone">
         <input name="photos" type="file" accept="image/*" multiple required>
-        <span>Tap to select photos</span>
-        <small>You can choose many photos. They upload one at a time for reliability.</small>
+        <span>Tap here to choose photos</span><span class="ja" lang="ja">ここをタップして写真を選ぶ</span>
+        <small>You can choose many photos at one time.</small>
       </label>
       <div class="preview-grid" id="class-upload-preview"></div>
       <button type="submit" id="class-upload-submit">Upload photos</button>
@@ -109,49 +158,20 @@
       <p class="form-note" id="class-upload-note" role="status"></p>
     </form>
 
-    <section class="manage-panel" data-class-panel="students" aria-labelledby="class-students-title" hidden>
+    <section class="manage-panel" data-class-panel="manage" aria-labelledby="class-manage-title" hidden>
       <div class="manage-heading">
-        <div>
-          <p class="portal-kicker">Family access</p>
-          <h2 id="class-students-title">Student logins</h2>
-          <p>Each student gets one login to share with their family. It opens only that student&apos;s photos. Classes are used to find students quickly when uploading.</p>
+        <div class="panel-intro">
+          <h3 id="class-manage-title">3. See photos</h3>
+          <p>These are the photos each family can see now. You can add more photos or delete photos here.<span class="ja" lang="ja">今ご家族が見られる写真です。ここで写真の追加や削除ができます。</span></p>
         </div>
+        <button type="button" class="is-quiet" id="class-refresh">Refresh</button>
       </div>
-
-      <form class="student-form" id="student-form">
-        <h3 id="student-form-title">Add a student</h3>
-        <label>
-          Student name
-          <input name="name" type="text" maxlength="60" required placeholder="e.g. Haruto S.">
-        </label>
-        <fieldset class="student-classes">
-          <legend>Classes</legend>
-          <div id="student-class-options"></div>
-        </fieldset>
-        <div class="student-form-actions">
-          <button type="submit" id="student-submit">Create login</button>
-          <button type="button" id="student-cancel" hidden>Cancel</button>
-        </div>
-        <p class="form-note" id="student-form-note" role="status"></p>
-      </form>
-
-      <div class="credential-card" id="credential-card" hidden>
-        <h3 id="credential-title">Login created</h3>
-        <p class="credential-warning">Copy this now. The password is not stored in a readable form and cannot be shown again. If it is lost, use &ldquo;New password&rdquo;.</p>
-        <dl>
-          <div><dt>Page</dt><dd id="credential-url"></dd></div>
-          <div><dt>Login ID</dt><dd id="credential-login"></dd></div>
-          <div><dt>Password</dt><dd id="credential-password"></dd></div>
-        </dl>
-        <div class="student-form-actions">
-          <button type="button" id="credential-copy">Copy message for the family</button>
-          <button type="button" id="credential-close">Done</button>
-        </div>
-        <p class="form-note" id="credential-note" role="status"></p>
-      </div>
-
-      <div class="student-list" id="student-list"></div>
-      <p class="form-note" id="student-list-note" role="status"></p>
+      <label class="class-filter">
+        Show
+        <select id="class-manage-filter"></select>
+      </label>
+      <div class="manage-list" id="class-manage-list"></div>
+      <p class="form-note" id="class-manage-note" role="status"></p>
     </section>
   </section>
 </main>
@@ -194,6 +214,6 @@
 </div>
 
 <script src="/portal.js?v=20261113-class1"></script>
-<script src="/class-portal.js?v=20261127-message"></script>
+<script src="/class-portal.js?v=20261127-ja"></script>
 </body>
 </html>

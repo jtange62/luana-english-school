@@ -295,3 +295,84 @@
   line-height: 1.6;
   padding: 12px 14px;
 }
+
+/* Plain step-by-step directions on /class-staff. */
+
+.how-to {
+  margin: 10px 0 0;
+  padding-left: 1.6em;
+  color: #4a3b2c;
+  font-size: 1.05rem;
+  line-height: 1.7;
+}
+
+.how-to li {
+  padding-left: 4px;
+}
+
+.how-to li + li {
+  margin-top: 4px;
+}
+
+.portal-hero .how-to {
+  margin-bottom: 14px;
+  font-size: 1.12rem;
+}
+
+.panel-intro + .student-form,
+.panel-intro + .class-field-row {
+  margin-top: 16px;
+}
+
+.class-list-title {
+  margin: 8px 0 12px;
+  color: var(--portal-brown);
+  font-family: "Baloo 2", cursive;
+  font-size: 1.3rem;
+}
+
+.line-button {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #06c755;
+  color: #fff;
+  font-weight: 800;
+  padding: 9px 18px;
+  text-decoration: none;
+}
+
+.line-button:hover,
+.line-button:focus-visible {
+  background: #05a648;
+}
+
+.manage-heading button.is-quiet {
+  background: #fff;
+  color: #5a4630;
+  box-shadow: inset 0 0 0 2px #e7d9c7;
+}
+
+/* Japanese helper lines under the English directions. */
+
+.ja {
+  display: block;
+  color: #7a6a58;
+  font-size: 0.88em;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.portal-actions button small,
+.class-list-title small {
+  display: block;
+  font-family: "Nunito", sans-serif;
+  font-size: 0.75em;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.class-list-title small {
+  display: inline;
+  margin-left: 6px;
+}

@@ -214,8 +214,8 @@
       const current = monthValue(now);
       const last = monthValue(previous);
       const chosen = uploadMonth.value || current;
-      uploadMonth.innerHTML = [current, last].map(month =>
-        `<option value="${month}">${escapeText(englishMonth(month))}</option>`
+      uploadMonth.innerHTML = [[current, "this month"], [last, "last month"]].map(([month, note]) =>
+        `<option value="${month}">${escapeText(englishMonth(month))} (${note})</option>`
       ).join("");
       uploadMonth.value = [current, last].includes(chosen) ? chosen : current;
     }
@@ -230,7 +230,7 @@
         ? choices.map(student =>
           `<option value="${escapeAttribute(student.id)}">${escapeText(student.name)}</option>`
         ).join("")
-        : `<option value="">No active students${filter ? " in this class" : ""}</option>`;
+        : `<option value="">${filter ? "No children in this class" : "No children yet. Go to 1. Add a child"}</option>`;
       if (choices.some(student => student.id === previous)) uploadStudent.value = previous;
       updateUploadWarning();
     }
@@ -245,12 +245,12 @@
       uploadWarning.hidden = true;
       uploadSubmit.disabled = uploading;
       if (newer.length) {
-        uploadWarning.textContent = `This student already has an album for ${englishMonth(newer[0].month)}. Choose that month instead.`;
+        uploadWarning.textContent = `This child already has photos for ${englishMonth(newer[0].month)}. Please choose ${englishMonth(newer[0].month)} for Month.`;
         uploadWarning.hidden = false;
         uploadSubmit.disabled = true;
       } else if (older.length) {
         const count = older.reduce((total, album) => total + album.photos.length, 0);
-        uploadWarning.textContent = `Uploading to ${englishMonth(month)} will delete this student's ${englishMonth(older[0].month)} album (${count} photo${count === 1 ? "" : "s"}). The family will no longer be able to see it.`;
+        uploadWarning.textContent = `This is normal: when you upload, this child's ${englishMonth(older[0].month)} photos (${count}) will be removed. The family will see only the new ${englishMonth(month)} photos.`;
         uploadWarning.hidden = false;
       }
     }
@@ -261,7 +261,7 @@
       const visible = albums.filter(album => !manageFilter.value || album.student.classes.includes(manageFilter.value));
       manageList.innerHTML = "";
       if (!visible.length) {
-        manageList.innerHTML = `<p class="class-empty">No albums here yet. Use &ldquo;Add photos&rdquo; to upload some.</p>`;
+        manageList.innerHTML = `<p class="class-empty">No photos yet. Go to <strong>2. Add photos</strong>.</p>`;
         return;
       }
       visible.forEach(album => {
@@ -274,9 +274,9 @@
               <p>${album.photos.length} photo${album.photos.length === 1 ? "" : "s"}${album.student.classes.length ? ` · ${escapeText(album.student.classes.map(classLabel).join(", "))}` : ""}</p>
             </div>
             <div class="class-day-actions">
-              <button type="button" class="is-quiet" data-action="add">Add photos</button>
-              <button type="button" class="is-quiet" data-action="open">View / delete photos</button>
-              <button type="button" class="is-danger" data-action="delete-album">Delete album</button>
+              <button type="button" class="is-quiet" data-action="add">Add more photos</button>
+              <button type="button" class="is-quiet" data-action="open">See or delete photos</button>
+              <button type="button" class="is-danger" data-action="delete-album">Delete all</button>
             </div>
           </div>
           <div class="class-day-thumbs">
@@ -296,7 +296,7 @@
         });
         card.querySelector("[data-action=delete-album]").addEventListener("click", async () => {
           const label = `${album.student.name}, ${englishMonth(album.month)}`;
-          if (!window.confirm(`Permanently delete all ${album.photos.length} photos for ${label}? This cannot be undone.`)) return;
+          if (!window.confirm(`Delete all ${album.photos.length} photos for ${label}?\n\nYou cannot undo this.\n\n${label}の写真${album.photos.length}枚をすべて削除しますか？元に戻せません。`)) return;
           manageNote.textContent = "Deleting…";
           try {
             await api(`/api/staff/posts/${encodeURIComponent(album.id)}`, { method: "DELETE" });
@@ -321,9 +321,7 @@
         manageNote.textContent = "";
       } catch (error) {
         if (error.data?.setupRequired) showSetupBanner("class-staff-setup-banner");
-        manageNote.textContent = error.status >= 500
-          ? "Albums could not be loaded. If this is the first use, migration 005 may not be applied yet."
-          : error.message;
+        manageNote.textContent = "The photos did not load. Please check the internet, then press Refresh.";
       }
     }
 
@@ -346,7 +344,7 @@
         image.alt = "";
         uploadPreview.append(image);
       });
-      uploadNote.textContent = files.length ? `${files.length} photo${files.length === 1 ? "" : "s"} selected.` : "";
+      uploadNote.textContent = files.length ? `${files.length} photo${files.length === 1 ? "" : "s"} chosen. Now press Upload photos.` : "";
     });
 
     uploadClassFilter.addEventListener("change", fillStudentPicker);
@@ -358,19 +356,19 @@
       if (uploading) return;
       const studentId = uploadStudent.value;
       if (!studentId) {
-        uploadNote.textContent = "Choose a student first. Add them under “Student logins” if they are not listed.";
+        uploadNote.textContent = "Please choose a child. If the child is not in the list, go to 1. Add a child first.";
         return;
       }
       const files = [...uploadForm.elements.photos.files];
       const rejected = files.filter(file => !validUploadPhoto(file));
       const accepted = files.filter(file => validUploadPhoto(file));
       if (!accepted.length) {
-        uploadNote.textContent = "Choose JPEG, PNG, WebP, or HEIC photos no larger than 20 MB each.";
+        uploadNote.textContent = "These files cannot be used. Please choose photos (each one smaller than 20 MB).";
         return;
       }
       const month = uploadMonth.value;
-      const studentName = uploadStudent.selectedOptions[0]?.textContent || "this student";
-      if (!uploadWarning.hidden && !window.confirm(uploadWarning.textContent + "\n\nContinue?")) return;
+      const studentName = uploadStudent.selectedOptions[0]?.textContent || "this child";
+      if (!uploadWarning.hidden && !window.confirm(uploadWarning.textContent + "\n\nPress OK to upload.\n\nアップロードすると、このお子さまの前の月の写真は消えます（通常どおりです）。よろしければOKを押してください。")) return;
       uploading = true;
       uploadSubmit.disabled = true;
       uploadProgress.hidden = false;
@@ -380,7 +378,7 @@
       for (let index = 0; index < accepted.length; index += 1) {
         const file = accepted[index];
         uploadLabel.textContent = `${index + 1} / ${accepted.length}`;
-        uploadNote.textContent = `Uploading ${file.name}…`;
+        uploadNote.textContent = "Uploading… Please wait. Do not close this page. / アップロード中です。このページを閉じないでください。";
         const body = new FormData();
         body.set("student", studentId);
         body.set("month", month);
@@ -397,9 +395,11 @@
       uploading = false;
       uploadSubmit.disabled = false;
       const added = accepted.length - failed.length;
-      const parts = [`${added} photo${added === 1 ? "" : "s"} added to ${studentName}'s ${englishMonth(month)} album.`];
-      if (failed.length) parts.push(`${failed.length} failed (${failed[0].message}). Select them again to retry.`);
-      if (rejected.length) parts.push(`${rejected.length} skipped: wrong file type or over 20 MB.`);
+      const parts = [failed.length
+        ? `${added} photo${added === 1 ? "" : "s"} added for ${studentName}.`
+        : `Done! ${added} photo${added === 1 ? "" : "s"} added for ${studentName} (${englishMonth(month)}). Now choose the next child. / 完了しました。次のお子さまを選んでください。`];
+      if (failed.length) parts.push(`${failed.length} photo${failed.length === 1 ? "" : "s"} did not upload. Please choose ${failed.length === 1 ? "it" : "them"} again and press Upload photos.`);
+      if (rejected.length) parts.push(`${rejected.length} file${rejected.length === 1 ? " was" : "s were"} skipped (not a photo, or too big).`);
       uploadNote.textContent = parts.join(" ");
       if (!failed.length) {
         uploadForm.elements.photos.value = "";
@@ -412,12 +412,23 @@
     // ----- Students -----
 
     function familyMessage(credential) {
+      const intro = credential.isReset
+        ? [
+          "保護者の皆さまへ　フォトアルバム　新しいパスワードのお知らせ",
+          "",
+          "いつもLuana English Schoolをご利用いただき、ありがとうございます。",
+          "",
+          "フォトアルバムの新しいパスワードをお送りします。以前のパスワードはご利用いただけなくなりました。"
+        ]
+        : [
+          "保護者の皆さまへ　フォトアルバム開始のお知らせ",
+          "",
+          "いつもLuana English Schoolをご利用いただき、ありがとうございます。",
+          "",
+          "このたび、レッスン中のお子さまの様子をご覧いただける「フォトアルバム」を開始いたしました。毎月末に、その月のお子さまの写真を掲載します。ご覧いただけるのは、ご自身のお子さまの写真のみです。"
+        ];
       return [
-        "保護者の皆さまへ　フォトアルバム開始のお知らせ",
-        "",
-        "いつもLuana English Schoolをご利用いただき、ありがとうございます。",
-        "",
-        "このたび、レッスン中のお子さまの様子をご覧いただける「フォトアルバム」を開始いたしました。毎月末に、その月のお子さまの写真を掲載します。ご覧いただけるのは、ご自身のお子さまの写真のみです。",
+        ...intro,
         "",
         "【ご利用方法】",
         `ページ：${credential.url}`,
@@ -437,12 +448,14 @@
       ].join("\n");
     }
 
-    function showCredential(student, password, title) {
+    function showCredential(student, password, title, isReset = false) {
       lastCredential = {
         url: `${window.location.origin}/class-photos`,
         loginId: student.loginId,
-        password
+        password,
+        isReset
       };
+      byId("credential-line").href = `https://line.me/R/share?text=${encodeURIComponent(familyMessage(lastCredential))}`;
       byId("credential-title").textContent = `${title}: ${student.name}`;
       byId("credential-url").textContent = lastCredential.url;
       byId("credential-login").textContent = lastCredential.loginId;
@@ -456,23 +469,25 @@
       if (!lastCredential) return;
       try {
         await navigator.clipboard.writeText(familyMessage(lastCredential));
-        byId("credential-note").textContent = "Copied. Paste it into your message to the family.";
+        byId("credential-note").textContent = "Copied. Open LINE or email, paste the message, and send it to the family.";
       } catch {
-        byId("credential-note").textContent = "Copying is blocked in this browser. Select the details above and copy them by hand.";
+        byId("credential-note").textContent = "Copy did not work here. Please press Send on LINE.";
       }
     });
 
     byId("credential-close").addEventListener("click", () => {
       lastCredential = null;
       byId("credential-password").textContent = "";
+      byId("credential-line").href = "#";
       credentialCard.hidden = true;
+      studentFormNote.textContent = "Finished. Add the next child, or go to 2. Add photos.";
     });
 
     function resetStudentForm() {
       editingStudentId = "";
       studentForm.reset();
-      byId("student-form-title").textContent = "Add a student";
-      byId("student-submit").textContent = "Create login";
+      byId("student-form-title").textContent = "New child";
+      byId("student-submit").textContent = "Make login";
       byId("student-cancel").hidden = true;
     }
 
@@ -484,7 +499,7 @@
     function renderStudents() {
       studentList.innerHTML = "";
       if (!students.length) {
-        studentList.innerHTML = `<p class="class-empty">No student logins yet. Add the first one above.</p>`;
+        studentList.innerHTML = `<p class="class-empty">No children yet. Add the first child above.</p>`;
         return;
       }
       students.forEach(student => {
@@ -493,13 +508,13 @@
         row.className = `student-row${active ? "" : " is-inactive"}`;
         row.innerHTML = `
           <div>
-            <h4>${escapeText(student.name)}${active ? "" : " (deactivated)"}</h4>
-            <p>Login ID <code>${escapeText(student.loginId)}</code> · ${escapeText(student.classes.map(classLabel).join(", "))}${student.locked ? " · locked after wrong passwords (clears in 15 minutes, or set a new password)" : ""}</p>
+            <h4>${escapeText(student.name)}${active ? "" : " (paused: the family cannot see photos)"}</h4>
+            <p>Login ID <code>${escapeText(student.loginId)}</code> · ${escapeText(student.classes.map(classLabel).join(", "))}${student.locked ? " · Locked: wrong password too many times. Wait 15 minutes, or press New password." : ""}</p>
           </div>
           <div class="student-row-actions">
             <button type="button" class="is-quiet" data-action="edit">Edit</button>
             <button type="button" class="is-quiet" data-action="reset">New password</button>
-            <button type="button" class="is-quiet" data-action="toggle">${active ? "Deactivate" : "Reactivate"}</button>
+            <button type="button" class="is-quiet" data-action="toggle">${active ? "Pause" : "Turn on again"}</button>
             <button type="button" class="is-danger" data-action="delete">Delete</button>
           </div>
         `;
@@ -510,22 +525,22 @@
             input.checked = student.classes.includes(input.value);
           });
           byId("student-form-title").textContent = `Edit ${student.name}`;
-          byId("student-submit").textContent = "Save changes";
+          byId("student-submit").textContent = "Save";
           byId("student-cancel").hidden = false;
           studentFormNote.textContent = "";
           studentForm.scrollIntoView({ block: "nearest" });
           studentForm.elements.name.focus();
         });
         row.querySelector("[data-action=reset]").addEventListener("click", async () => {
-          if (!window.confirm(`Create a new password for ${student.name}? The old one stops working and every device signed in with it is signed out.`)) return;
-          await changeStudent(student, { resetPassword: true }, "New password");
+          if (!window.confirm(`Make a new password for ${student.name}?\n\nThe old password will stop working. After this, send the new message to the family.\n\n新しいパスワードを作りますか？古いパスワードは使えなくなります。このあと、新しいメッセージをご家族に送ってください。`)) return;
+          await changeStudent(student, { resetPassword: true }, "New password", true);
         });
         row.querySelector("[data-action=toggle]").addEventListener("click", async () => {
-          if (active && !window.confirm(`Deactivate ${student.name}? The family will no longer be able to see photos until you reactivate the login.`)) return;
+          if (active && !window.confirm(`Pause ${student.name}?\n\nThe family cannot see photos until you press Turn on again. Nothing is deleted.\n\n一時停止しますか？「Turn on again」を押すまで、ご家族は写真を見られません。写真は消えません。`)) return;
           await changeStudent(student, { status: active ? "inactive" : "active" });
         });
         row.querySelector("[data-action=delete]").addEventListener("click", async () => {
-          if (!window.confirm(`Delete ${student.name}? Their login and all of their photos are permanently deleted. This cannot be undone.`)) return;
+          if (!window.confirm(`Delete ${student.name}?\n\nThis deletes the login and ALL photos for this child. You cannot undo this.\n\n削除しますか？このお子さまのログインと写真がすべて消えます。元に戻せません。`)) return;
           studentListNote.textContent = "Deleting…";
           try {
             await api(`/api/staff/students/${encodeURIComponent(student.id)}`, { method: "DELETE" });
@@ -538,14 +553,14 @@
       });
     }
 
-    async function changeStudent(student, changes, credentialTitle) {
+    async function changeStudent(student, changes, credentialTitle, isReset = false) {
       studentListNote.textContent = "Saving…";
       try {
         const data = await api(`/api/staff/students/${encodeURIComponent(student.id)}`, {
           method: "PATCH",
           body: JSON.stringify(changes)
         });
-        if (data.password) showCredential(data.student, data.password, credentialTitle);
+        if (data.password) showCredential(data.student, data.password, credentialTitle, isReset);
         await loadStudents();
       } catch (error) {
         studentListNote.textContent = error.message;
@@ -564,9 +579,7 @@
         studentListNote.textContent = "";
       } catch (error) {
         if (error.data?.setupRequired) showSetupBanner("class-staff-setup-banner");
-        studentListNote.textContent = error.status >= 500
-          ? "Student logins could not be loaded. If this is the first use, migration 005 may not be applied yet."
-          : error.message;
+        studentListNote.textContent = "The list of children did not load. Please check the internet, then open this page again.";
       }
     }
 
@@ -575,7 +588,7 @@
       const name = studentForm.elements.name.value.trim();
       const chosen = [...studentForm.querySelectorAll("input[name=classes]:checked")].map(input => input.value);
       if (!chosen.length) {
-        studentFormNote.textContent = "Tick at least one class.";
+        studentFormNote.textContent = "Please tick the child's class.";
         return;
       }
       const button = byId("student-submit");
@@ -593,7 +606,7 @@
             method: "POST",
             body: JSON.stringify({ name, classes: chosen })
           });
-          showCredential(data.student, data.password, "Login created");
+          showCredential(data.student, data.password, "Login made");
           studentFormNote.textContent = "";
         }
         resetStudentForm();
@@ -617,8 +630,9 @@
     async function openDashboard() {
       login.hidden = true;
       app.hidden = false;
-      showPanel("manage");
       await Promise.all([loadAlbums(), loadStudents()]);
+      // New page: start at step 1. Once children exist, the usual job is adding photos.
+      showPanel(students.length ? "upload" : "students");
     }
 
     login.addEventListener("submit", async event => {
@@ -633,7 +647,9 @@
         loginNote.textContent = "";
         await openDashboard();
       } catch (error) {
-        loginNote.textContent = error.message;
+        loginNote.textContent = error.status === 401
+          ? "That password is not correct. Please try again."
+          : "Sign in did not work. Please check the internet and try again.";
       }
     });
 
