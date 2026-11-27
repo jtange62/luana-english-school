@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" type="image/png" href="/favicon-96.png?v=20261117">
+<link rel="stylesheet" href="/site.css">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>お子さまの写真 ご家族専用ページ | Luana English School</title>
+<meta name="description" content="Luana English School 在籍生のご家族専用ページです。お子さまの写真をご覧いただけます。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;600;700;800&family=Nunito:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="/portal.css?v=20260727-privacy1">
+<link rel="stylesheet" href="/class-portal.css?v=20261113-student1">
+</head>
+<body class="portal-body" data-app="class">
+<main class="portal-shell">
+  <section class="portal-hero">
+    <a class="portal-logo" href="/" aria-label="Luana English School ホーム">
+      <img src="/images/optimized/logo-128.webp?v=20260814-transparent" alt="" width="72" height="72">
+      <span>Luana フォトアルバム</span>
+    </a>
+    <div class="portal-hero-grid">
+      <div>
+        <p class="portal-kicker">在籍生・ご家族専用</p>
+        <h1>お子さまの写真<br>ご家族専用ページ</h1>
+        <p class="portal-lead">毎月末に、その月のお子さまの写真を掲載します。ご覧いただき、気に入った写真を保存してください。</p>
+      </div>
+      <div class="login-card portal-session-check" id="class-session-check" role="status">
+        <h2>ページを確認しています…</h2>
+        <p>この端末のログイン状況を確認しています。少しだけお待ちください。</p>
+      </div>
+      <form class="login-card" id="class-login" hidden>
+        <h2>ログイン</h2>
+        <p>スクールからお知らせした、お子さま専用のログインIDとパスワードを入力してください。ご家族や祖父母の方とも共有していただけます。</p>
+        <label>
+          ログインID
+          <input name="loginId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="例：lu12345">
+        </label>
+        <label>
+          パスワード
+          <input name="password" type="text" autocomplete="current-password" autocapitalize="none" spellcheck="false" required placeholder="例：abcd-efgh">
+        </label>
+        <button type="submit">写真を見る</button>
+        <p class="form-note" id="class-login-note">この端末では、次回から30日間ログインは不要です。</p>
+      </form>
+    </div>
+  </section>
+
+  <section class="portal-content" id="class-app" hidden>
+    <div class="portal-toolbar">
+      <div>
+        <p class="portal-kicker" id="class-greeting">フォトアルバム</p>
+        <h2>お子さまの写真</h2>
+      </div>
+      <div class="portal-actions">
+        <button type="button" id="class-signout">ログアウト</button>
+      </div>
+    </div>
+
+    <div class="setup-banner" id="class-setup-banner" hidden>
+      現在準備中です。公開までしばらくお待ちください。
+    </div>
+
+    <aside class="portal-availability-notice" aria-label="写真の公開期間">
+      <strong>写真は、翌月分の写真が掲載されるまでご覧いただけます。</strong>
+      <span>新しい月の写真が掲載されると、前の月の写真は削除され、ご覧いただけなくなります。残しておきたい写真は、お早めに保存してください。</span>
+    </aside>
+
+    <p class="portal-download-guide"><strong>写真をタップ</strong>すると大きく表示できます。複数枚を保存する場合は、アルバム内の<strong>「写真をまとめて保存」</strong>をご利用ください（1回につき10枚まで）。</p>
+    <aside class="photo-privacy-notice" aria-labelledby="class-privacy-title">
+      <span class="photo-privacy-icon" aria-hidden="true">🔒</span>
+      <div>
+        <h3 id="class-privacy-title">写真のお取り扱いについて</h3>
+        <p>写真には、ほかのお子さまが一緒に写っている場合がございます。SNSなどへの投稿・共有の際は、プライバシーに十分ご配慮ください。</p>
+        <p>ログインIDとパスワードは、ご家族以外の方には共有しないようお願いいたします。</p>
+      </div>
+    </aside>
+    <div class="post-list" id="class-post-list"></div>
+    <p class="form-note" id="class-feed-note" role="status"></p>
+  </section>
+</main>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="album-browser-title" hidden>
+  <section class="album-browser" id="album-browser">
+    <header class="album-browser-header">
+      <div>
+        <p>Luana Photo Album</p>
+        <h2 id="album-browser-title">写真をすべて見る</h2>
+        <span id="album-browser-count"></span>
+      </div>
+      <div class="album-header-actions">
+        <button type="button" class="album-select-toggle" id="album-select-toggle">写真をまとめて保存</button>
+        <button type="button" class="lightbox-close" id="lightbox-close" aria-label="アルバムを閉じる">&times;</button>
+      </div>
+    </header>
+    <div class="album-browser-grid" id="album-browser-grid"></div>
+    <div class="album-browser-sentinel" id="album-browser-sentinel" aria-hidden="true"></div>
+    <div class="album-selection-bar" id="album-selection-bar" hidden>
+      <div>
+        <strong id="album-selection-count">0 / 10枚選択中</strong>
+        <span id="album-selection-help">保存したい写真をタップしてください</span>
+      </div>
+      <button type="button" id="album-share-selected" disabled>選んだ写真を保存</button>
+    </div>
+    <p class="album-browser-privacy">SNS等への投稿・共有時は、ほかのお子さまのプライバシーにご配慮ください。</p>
+  </section>
+  <section class="photo-viewer" id="photo-viewer" aria-label="写真ビューアー" hidden>
+    <button type="button" class="viewer-back" id="viewer-back">‹ アルバム</button>
+    <button type="button" class="lightbox-close" id="viewer-close" aria-label="写真を閉じる">&times;</button>
+    <button type="button" class="lightbox-nav lightbox-prev" id="lightbox-prev" aria-label="前の写真">&lsaquo;</button>
+    <div class="lightbox-image-stage" id="lightbox-image-stage">
+      <img id="lightbox-image" alt="">
+    </div>
+    <button type="button" class="lightbox-nav lightbox-next" id="lightbox-next" aria-label="次の写真">&rsaquo;</button>
+    <p class="lightbox-privacy-note">SNS等への投稿・共有時は、ほかのお子さまのプライバシーにご配慮ください。</p>
+    <a class="photo-download" id="photo-download" href="#" download>写真を保存</a>
+    <p class="lightbox-counter" id="lightbox-counter" aria-live="polite"></p>
+  </section>
+</div>
+
+<script src="/portal.js?v=20261113-class1"></script>
+<script src="/class-portal.js?v=20261113-student1"></script>
+</body>
+</html>

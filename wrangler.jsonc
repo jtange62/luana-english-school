@@ -16,6 +16,11 @@
   "observability": {
     "enabled": true
   },
+  "triggers": {
+    "crons": [
+      "30 18 * * *"
+    ]
+  },
   "vars": {
     "LOGIN_FROM_EMAIL": "Luana English School <portal@luanaenglishschool.jp>"
   },

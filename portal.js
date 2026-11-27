@@ -1,11 +1,11 @@
 const appKind = document.body.dataset.app;
 
 function isParentPresentation() {
-  return appKind === "parents";
+  return appKind === "parents" || appKind === "class";
 }
 
 function isStaffPresentation() {
-  return appKind === "staff";
+  return appKind === "staff" || appKind === "class-staff";
 }
 
 const SUMMER_WEEKS = [
@@ -85,7 +85,7 @@ const demoPosts = [
 ];
 
 function formatDate(dateText) {
-  const parentView = appKind === "parents";
+  const parentView = isParentPresentation();
   return new Intl.DateTimeFormat(parentView ? "ja-JP" : "en", {
     weekday: parentView ? "long" : "short",
     month: parentView ? "long" : "short",

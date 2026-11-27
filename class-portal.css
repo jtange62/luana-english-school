@@ -1,0 +1,297 @@
+/* Class photo portal additions. Loaded after portal.css on /class-photos and /class-staff. */
+
+.class-post-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.class-post-meta li {
+  border-radius: 999px;
+  background: #eef8f4;
+  color: #2c5142;
+  font-size: 0.86rem;
+  font-weight: 800;
+  padding: 5px 12px;
+}
+
+.class-post-meta li.is-expiring {
+  background: #fff0e6;
+  color: #8a2f20;
+}
+
+.class-empty {
+  border: 2px dashed rgba(112, 72, 20, 0.28);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.8);
+  color: #5b5148;
+  line-height: 1.7;
+  padding: 26px 22px;
+  text-align: center;
+}
+
+.class-filter {
+  max-width: 280px;
+  margin-bottom: 16px;
+}
+
+.class-field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.class-day-card {
+  border: 1px solid rgba(112, 72, 20, 0.16);
+  border-radius: 16px;
+  background: #fff;
+  padding: 16px 18px;
+}
+
+.class-day-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.class-day-heading h3 {
+  margin: 0;
+  color: var(--portal-brown);
+  font-family: "Baloo 2", system-ui, sans-serif;
+  font-size: 1.3rem;
+  line-height: 1.25;
+}
+
+.class-day-heading p {
+  margin: 4px 0 0;
+  color: #5b5148;
+  font-size: 0.94rem;
+}
+
+.class-day-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.class-day-actions button,
+.student-row-actions button,
+.student-form-actions button {
+  width: auto;
+  margin: 0;
+  padding: 9px 14px;
+  font-size: 0.92rem;
+}
+
+.class-day-actions button.is-quiet,
+.student-row-actions button.is-quiet,
+.student-form-actions button[type="button"] {
+  background: #fff;
+  color: #5a4630;
+  box-shadow: inset 0 0 0 2px #e7d9c7;
+}
+
+.class-day-actions button.is-danger,
+.student-row-actions button.is-danger {
+  background: #fff;
+  color: #9e3524;
+  box-shadow: inset 0 0 0 2px rgba(158, 53, 36, 0.45);
+}
+
+.class-day-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.class-day-thumbs img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: #eaf8fe;
+  object-fit: cover;
+}
+
+.student-form,
+.credential-card {
+  display: grid;
+  gap: 14px;
+  border: 1px solid rgba(112, 72, 20, 0.16);
+  border-radius: 16px;
+  background: #fff;
+  margin-bottom: 20px;
+  padding: 18px;
+}
+
+.student-form h3,
+.credential-card h3 {
+  margin: 0;
+  color: var(--portal-brown);
+  font-family: "Baloo 2", system-ui, sans-serif;
+  font-size: 1.3rem;
+}
+
+.student-classes {
+  margin: 0;
+  border: 2px solid #e7d9c7;
+  border-radius: 8px;
+  padding: 10px 14px 12px;
+}
+
+.student-classes legend {
+  color: #4b3a28;
+  font-weight: 800;
+  padding: 0 6px;
+}
+
+.student-classes div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.student-classes label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+
+.student-classes input {
+  width: auto;
+  padding: 0;
+}
+
+.student-form-actions,
+.student-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.student-form .form-note,
+.credential-card .form-note {
+  margin: 0;
+}
+
+.credential-card {
+  border: 3px solid rgba(204, 70, 50, 0.4);
+  background: #fffaf0;
+}
+
+.credential-warning {
+  margin: 0;
+  color: #8a2f20;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.credential-card dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.credential-card dl div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
+.credential-card dt {
+  color: #5b5148;
+  font-size: 0.86rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.credential-card dd {
+  margin: 0;
+  color: var(--portal-ink);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 1.1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.student-list {
+  display: grid;
+  gap: 10px;
+}
+
+.student-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 16px;
+  align-items: center;
+  border: 1px solid rgba(112, 72, 20, 0.16);
+  border-radius: 14px;
+  background: #fff;
+  padding: 12px 16px;
+}
+
+.student-row.is-inactive {
+  background: #f6f1ea;
+}
+
+.student-row h4 {
+  margin: 0;
+  color: var(--portal-ink);
+  font-size: 1.05rem;
+}
+
+.student-row p {
+  margin: 3px 0 0;
+  color: #5b5148;
+  font-size: 0.92rem;
+}
+
+.student-row code {
+  color: var(--portal-ink);
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .class-field-row,
+  .student-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.class-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.class-tabs button {
+  background: #fff;
+  color: #5a4630;
+  box-shadow: inset 0 0 0 2px #e7d9c7;
+  padding: 9px 16px;
+}
+
+.class-tabs button.is-active {
+  background: var(--portal-brown);
+  color: #fff;
+  box-shadow: none;
+}
+
+.class-upload-warning {
+  margin: 0;
+  border-radius: 12px;
+  background: #fff0e6;
+  color: #8a2f20;
+  font-weight: 700;
+  line-height: 1.6;
+  padding: 12px 14px;
+}

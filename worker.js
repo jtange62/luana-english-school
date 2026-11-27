@@ -29,6 +29,22 @@ const PHOTO_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "i
 const PHOTO_FILENAME_PATTERN = /\.(?:jpe?g|png|webp|heic|heif)$/i;
 const PHOTO_WIDTH = 1600;
 const THUMBNAIL_WIDTH = 480;
+const CLASS_GROUPS = [
+  { key: "peekaboo", label: "Peekaboo", labelJa: "ピーカブー" },
+  { key: "preschool", label: "Preschool", labelJa: "プリスクール" },
+  { key: "kinder", label: "Kinder", labelJa: "キンダー" },
+  { key: "afterschool", label: "Afterschool", labelJa: "アフタースクール" }
+];
+const STUDENT_POST_SLUG = "student";
+// A student's monthly album is replaced (expired) when the next month is
+// uploaded. This is only a backstop for students who get no further uploads.
+const STUDENT_PHOTO_MAX_DAYS = 90;
+const STUDENT_PHOTO_CACHE = "private, max-age=3600";
+const STUDENT_PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+const STUDENT_MAX_FAILED_LOGINS = 10;
+const STUDENT_LOCK_MINUTES = 15;
+const EXPIRY_BATCH_SIZE = 40;
+const EXPIRY_MAX_BATCHES = 25;
 
 export default {
   async fetch(request, env) {
@@ -48,6 +64,8 @@ export default {
       ) return text("Not found", 404);
       if (url.pathname === "/parents") return asset(request, env, "/parents.html?v=20260727-visible-code1");
       if (url.pathname === "/staff") return asset(request, env, "/staff.html");
+      if (url.pathname === "/class-photos") return asset(request, env, "/class-photos.html");
+      if (url.pathname === "/class-staff") return asset(request, env, "/class-staff.html");
       if (url.pathname.startsWith("/api/")) return await handleApi(request, env, url);
       return asset(request, env);
     } catch (error) {
@@ -62,6 +80,14 @@ export default {
         setupRequired: Boolean(error.setupRequired)
       }, error.status || 500);
     }
+  },
+
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(purgeExpiredPhotos(env).catch(error => {
+      console.error("Expired photo cleanup failed", {
+        message: error instanceof Error ? error.message : String(error)
+      });
+    }));
   }
 };
 
@@ -78,6 +104,13 @@ async function handleApi(request, env, url) {
   if (url.pathname.startsWith("/api/staff/posts/") && request.method === "DELETE") return deleteStaffPost(request, env, url);
   if (url.pathname.startsWith("/api/staff/photos/") && request.method === "DELETE") return deleteStaffPhoto(request, env, url);
   if (url.pathname.startsWith("/api/photos/") && request.method === "GET") return getPhoto(request, env, url);
+  if (url.pathname === "/api/student/feed" && request.method === "GET") return studentFeed(request, env);
+  if (url.pathname === "/api/staff/students" && request.method === "GET") return listStudents(request, env);
+  if (url.pathname === "/api/staff/students" && request.method === "POST") return createStudent(request, env);
+  if (url.pathname.startsWith("/api/staff/students/") && request.method === "PATCH") return updateStudent(request, env, url);
+  if (url.pathname.startsWith("/api/staff/students/") && request.method === "DELETE") return deleteStudent(request, env, url);
+  if (url.pathname === "/api/staff/student-albums" && request.method === "GET") return listStudentAlbums(request, env);
+  if (url.pathname === "/api/staff/student-albums" && request.method === "POST") return addStudentAlbumPhotos(request, env);
   return json({ error: "Not found" }, 404);
 }
 
@@ -100,6 +133,8 @@ async function passwordLogin(request, env) {
     });
     return sessionResponse(session);
   }
+
+  if (body.audience === "student") return studentLogin(env, body);
 
   const configuredWeeks = SUMMER_WEEKS.filter(week => env[week.secret]);
   if (!configuredWeeks.length) throw setupError("Summer access codes are not configured yet");
@@ -394,65 +429,16 @@ async function createStaffPost(request, env) {
   ).bind(postId).first();
   const firstSortOrder = Number(orderRow?.last_order ?? -1) + 1;
 
-  const storePhoto = async (file, index) => {
-    const photoId = uploadId && files.length === 1 ? uploadId : crypto.randomUUID();
-    let fullImage;
-    let thumbnail = null;
-    let contentType = "image/webp";
-    let extension = "webp";
-    try {
-      [fullImage, thumbnail] = await Promise.all([
-        optimizePhoto(env, file.stream(), PHOTO_WIDTH, 82),
-        optimizePhoto(env, file.stream(), THUMBNAIL_WIDTH, 76)
-      ]);
-    } catch (error) {
-      if (!isImagesQuotaError(error)) throw error;
-      fullImage = await file.arrayBuffer();
-      contentType = file.type || "application/octet-stream";
-      extension = photoExtension(file);
-    }
-    const key = `portal/summer-2026/${date}/${photoId}.${extension}`;
-    const thumbnailKey = thumbnail ? `portal/summer-2026/${date}/${photoId}-thumb.webp` : null;
-    let fullStored = false;
-    let thumbnailStored = false;
-    let photoRowStored = false;
-    try {
-      const storageOperations = [env.PHOTOS.put(key, fullImage, {
-        httpMetadata: { contentType }
-      })];
-      if (thumbnailKey) storageOperations.push(env.PHOTOS.put(thumbnailKey, thumbnail, {
-        httpMetadata: { contentType: "image/webp" }
-      }));
-      const storageResults = await Promise.allSettled(storageOperations);
-      fullStored = storageResults[0].status === "fulfilled";
-      thumbnailStored = Boolean(thumbnailKey && storageResults[1]?.status === "fulfilled");
-      const storageFailure = storageResults.find(result => result.status === "rejected");
-      if (storageFailure) throw storageFailure.reason;
-      await env.DB.batch([
-        env.DB.prepare(
-          "INSERT INTO photos (id, r2_key, thumbnail_r2_key, filename, content_type, size_bytes, uploaded_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
-        ).bind(
-          photoId,
-          key,
-          thumbnailKey,
-          file.name || `${photoId}.${extension}`,
-          contentType,
-          fullImage.byteLength + (thumbnail?.byteLength || 0),
-          session.email || session.subject || "staff",
-          now
-        ),
-        env.DB.prepare(
-          "INSERT INTO post_photos (post_id, photo_id, sort_order) VALUES (?1, ?2, ?3)"
-        ).bind(postId, photoId, firstSortOrder + index)
-      ]);
-      photoRowStored = true;
-    } catch (error) {
-      if (photoRowStored) await env.DB.prepare("DELETE FROM photos WHERE id = ?1").bind(photoId).run();
-      if (thumbnailStored) await env.PHOTOS.delete(thumbnailKey);
-      if (fullStored) await env.PHOTOS.delete(key);
-      throw error;
-    }
-  };
+  const storePhoto = (file, index) => storeUploadedPhoto(env, {
+    file,
+    photoId: uploadId && files.length === 1 ? uploadId : crypto.randomUUID(),
+    keyPrefix: `portal/summer-2026/${date}`,
+    postId,
+    sortOrder: firstSortOrder + index,
+    uploadedBy: session.email || session.subject || "staff",
+    now,
+    expiresAt: null
+  });
 
   for (let start = 0; start < files.length; start += UPLOAD_CONCURRENCY) {
     await Promise.all(
@@ -461,6 +447,73 @@ async function createStaffPost(request, env) {
   }
 
   return json({ ok: true, postId, added: files.length, date: day.date });
+}
+
+async function storeUploadedPhoto(env, { file, photoId, keyPrefix, postId, sortOrder, uploadedBy, now, expiresAt }) {
+  let fullImage;
+  let thumbnail = null;
+  let contentType = "image/webp";
+  let extension = "webp";
+  try {
+    [fullImage, thumbnail] = await Promise.all([
+      optimizePhoto(env, file.stream(), PHOTO_WIDTH, 82),
+      optimizePhoto(env, file.stream(), THUMBNAIL_WIDTH, 76)
+    ]);
+  } catch (error) {
+    if (!isImagesQuotaError(error)) throw error;
+    fullImage = await file.arrayBuffer();
+    contentType = file.type || "application/octet-stream";
+    extension = photoExtension(file);
+  }
+  const key = `${keyPrefix}/${photoId}.${extension}`;
+  const thumbnailKey = thumbnail ? `${keyPrefix}/${photoId}-thumb.webp` : null;
+  let fullStored = false;
+  let thumbnailStored = false;
+  let photoRowStored = false;
+  try {
+    const storageOperations = [env.PHOTOS.put(key, fullImage, {
+      httpMetadata: { contentType }
+    })];
+    if (thumbnailKey) storageOperations.push(env.PHOTOS.put(thumbnailKey, thumbnail, {
+      httpMetadata: { contentType: "image/webp" }
+    }));
+    const storageResults = await Promise.allSettled(storageOperations);
+    fullStored = storageResults[0].status === "fulfilled";
+    thumbnailStored = Boolean(thumbnailKey && storageResults[1]?.status === "fulfilled");
+    const storageFailure = storageResults.find(result => result.status === "rejected");
+    if (storageFailure) throw storageFailure.reason;
+    const photoColumns = "id, r2_key, thumbnail_r2_key, filename, content_type, size_bytes, uploaded_by, created_at";
+    const photoValues = [
+      photoId,
+      key,
+      thumbnailKey,
+      file.name || `${photoId}.${extension}`,
+      contentType,
+      fullImage.byteLength + (thumbnail?.byteLength || 0),
+      uploadedBy,
+      now
+    ];
+    // Summer photos never expire, and keep working on a database that predates migration 005.
+    const insertPhoto = expiresAt
+      ? env.DB.prepare(
+        `INSERT INTO photos (${photoColumns}, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
+      ).bind(...photoValues, expiresAt)
+      : env.DB.prepare(
+        `INSERT INTO photos (${photoColumns}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+      ).bind(...photoValues);
+    await env.DB.batch([
+      insertPhoto,
+      env.DB.prepare(
+        "INSERT INTO post_photos (post_id, photo_id, sort_order) VALUES (?1, ?2, ?3)"
+      ).bind(postId, photoId, sortOrder)
+    ]);
+    photoRowStored = true;
+  } catch (error) {
+    if (photoRowStored) await env.DB.prepare("DELETE FROM photos WHERE id = ?1").bind(photoId).run();
+    if (thumbnailStored) await env.PHOTOS.delete(thumbnailKey);
+    if (fullStored) await env.PHOTOS.delete(key);
+    throw error;
+  }
 }
 
 async function optimizePhoto(env, source, width, quality) {
@@ -602,6 +655,19 @@ async function getPhoto(request, env, url) {
   let photo = null;
   if (session.role === "staff") {
     photo = await env.DB.prepare("SELECT r2_key, thumbnail_r2_key, content_type, filename FROM photos WHERE id = ?1").bind(photoId).first();
+  } else if (session.role === "student") {
+    const student = await activeStudent(env, session);
+    photo = await env.DB.prepare(
+      `SELECT DISTINCT ph.r2_key, ph.thumbnail_r2_key, ph.content_type, ph.filename
+       FROM photos ph
+       JOIN post_photos pp ON pp.photo_id = ph.id
+       JOIN posts p ON p.id = pp.post_id
+       WHERE ph.id = ?1
+         AND p.status = 'published'
+         AND p.week_slug = ?2
+         AND p.group_key = ?3
+         AND ph.expires_at > ?4`
+    ).bind(photoId, STUDENT_POST_SLUG, studentGroupKey(student.id), new Date().toISOString()).first();
   } else {
     const groups = session.groups?.length ? session.groups : await parentGroups(env, session.email);
     const weeks = parentSessionWeeks(session);
@@ -621,6 +687,8 @@ async function getPhoto(request, env, url) {
   }
 
   if (!photo) return json({ error: "Photo not found" }, 404);
+  // Student photos expire, so browsers must not keep them for a year like the summer albums.
+  const cacheControl = session.role === "student" ? STUDENT_PHOTO_CACHE : "private, max-age=31536000, immutable";
   const thumbnailRequested = url.searchParams.get("variant") === "thumbnail";
   const shareRequested = url.searchParams.get("share") === "1";
   const objectKey = thumbnailRequested && photo.thumbnail_r2_key ? photo.thumbnail_r2_key : photo.r2_key;
@@ -638,7 +706,7 @@ async function getPhoto(request, env, url) {
       return new Response(response.body, {
         headers: {
           "content-type": "image/jpeg",
-          "cache-control": "private, max-age=31536000, immutable"
+          "cache-control": cacheControl
         }
       });
     } catch (error) {
@@ -652,7 +720,7 @@ async function getPhoto(request, env, url) {
       return new Response(fallbackObject.body, {
         headers: {
           "content-type": photo.content_type || fallbackObject.httpMetadata?.contentType || "application/octet-stream",
-          "cache-control": "private, max-age=31536000, immutable"
+          "cache-control": cacheControl
         }
       });
     }
@@ -662,7 +730,7 @@ async function getPhoto(request, env, url) {
     "content-type": thumbnailRequested && photo.thumbnail_r2_key
       ? "image/webp"
       : photo.content_type || object.httpMetadata?.contentType || "application/octet-stream",
-    "cache-control": "private, max-age=31536000, immutable"
+    "cache-control": cacheControl
   };
   if (url.searchParams.get("download") === "1" && !thumbnailRequested) {
     headers["content-disposition"] = photoDownloadDisposition(photo.filename, photoId);
@@ -777,6 +845,483 @@ function summerAlbumTheme(slug) {
     title: slug.split("-").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" "),
     description: ""
   };
+}
+
+async function studentLogin(env, body) {
+  requireSetup(env, ["DB"]);
+  const loginId = normalizeLoginId(body.loginId);
+  const password = normalizeStudentPassword(body.password);
+  const invalid = () => json({ error: "Incorrect login ID or password" }, 401);
+  if (!loginId || !password) return invalid();
+
+  const student = await env.DB.prepare(
+    "SELECT id, password_salt, password_hash, password_version, status, failed_logins, locked_until FROM students WHERE login_id = ?1"
+  ).bind(loginId).first();
+  const now = new Date();
+  if (student?.locked_until && student.locked_until > now.toISOString()) {
+    return json({ error: "Too many attempts. Try again later.", locked: true }, 429);
+  }
+
+  // Hash even when the login ID is unknown so both failures take the same time.
+  const expected = await studentPasswordHash(env, student?.password_salt || "unknown-login", password);
+  const matches = Boolean(student) &&
+    student.status === "active" &&
+    await constantEqual(expected, student.password_hash);
+  if (!matches) {
+    if (student) {
+      const failed = Number(student.failed_logins || 0) + 1;
+      const locked = failed >= STUDENT_MAX_FAILED_LOGINS;
+      await env.DB.prepare(
+        "UPDATE students SET failed_logins = ?1, locked_until = ?2 WHERE id = ?3"
+      ).bind(
+        locked ? 0 : failed,
+        locked ? new Date(now.getTime() + STUDENT_LOCK_MINUTES * 60000).toISOString() : null,
+        student.id
+      ).run();
+    }
+    return invalid();
+  }
+
+  if (Number(student.failed_logins || 0) || student.locked_until) {
+    await env.DB.prepare(
+      "UPDATE students SET failed_logins = 0, locked_until = NULL WHERE id = ?1"
+    ).bind(student.id).run();
+  }
+  const session = await signSession(env, {
+    role: "student",
+    subject: `student:${student.id}`,
+    student: student.id,
+    pv: Number(student.password_version || 1),
+    exp: Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400
+  });
+  return sessionResponse(session);
+}
+
+// Re-read the student on every request so a reset password or a deactivated
+// login takes effect immediately instead of when the cookie expires.
+async function activeStudent(env, session) {
+  if (session.role !== "student" || !session.student) throw authError();
+  const row = await env.DB.prepare(
+    "SELECT id, login_id, display_name, class_keys, password_version, status FROM students WHERE id = ?1"
+  ).bind(session.student).first();
+  if (!row || row.status !== "active" || Number(row.password_version) !== Number(session.pv)) throw authError();
+  return { id: row.id, loginId: row.login_id, name: row.display_name };
+}
+
+function studentGroupKey(studentId) {
+  return `student:${studentId}`;
+}
+
+async function studentFeed(request, env) {
+  requireSetup(env, ["DB"]);
+  const session = await requireSession(request, env, "student");
+  const student = await activeStudent(env, session);
+  const now = new Date().toISOString();
+  const posts = await env.DB.prepare(
+    `SELECT p.id, p.post_date, p.title, p.group_key
+     FROM posts p
+     WHERE p.status = 'published'
+       AND p.week_slug = ?1
+       AND p.group_key = ?2
+       AND EXISTS (
+         SELECT 1 FROM post_photos pp
+         JOIN photos ph ON ph.id = pp.photo_id
+         WHERE pp.post_id = p.id AND ph.expires_at > ?3
+       )
+     ORDER BY p.post_date DESC
+     LIMIT 12`
+  ).bind(STUDENT_POST_SLUG, studentGroupKey(student.id), now).all();
+
+  const postIds = posts.results.map(post => post.id);
+  const photos = postIds.length ? await studentPhotosForPosts(env, postIds, now) : new Map();
+
+  return json({
+    student: { name: student.name },
+    albums: posts.results.map(post => albumSummary(post, photos.get(post.id) || []))
+  });
+}
+
+async function studentPhotosForPosts(env, postIds, activeAfter) {
+  const placeholders = postIds.map(() => "?").join(",");
+  const rows = await env.DB.prepare(
+    `SELECT pp.post_id, ph.id, ph.filename, ph.expires_at
+     FROM post_photos pp
+     JOIN photos ph ON ph.id = pp.photo_id
+     WHERE pp.post_id IN (${placeholders})
+       ${activeAfter ? "AND ph.expires_at > ?" : ""}
+     ORDER BY pp.sort_order ASC`
+  ).bind(...postIds, ...(activeAfter ? [activeAfter] : [])).all();
+  const map = new Map();
+  rows.results.forEach(row => {
+    if (!map.has(row.post_id)) map.set(row.post_id, []);
+    map.get(row.post_id).push({
+      id: row.id,
+      url: `/api/photos/${row.id}`,
+      thumbnailUrl: `/api/photos/${row.id}?variant=thumbnail`,
+      filename: row.filename || "",
+      alt: "Luana photo",
+      expiresAt: row.expires_at || null
+    });
+  });
+  return map;
+}
+
+function albumSummary(post, photos, student = null) {
+  return {
+    id: post.id,
+    month: String(post.post_date || "").slice(0, 7),
+    ...(student ? { student } : {}),
+    photos
+  };
+}
+
+function validClassKeys(values) {
+  const requested = new Set((Array.isArray(values) ? values : []).map(value => String(value).trim()));
+  return CLASS_GROUPS.map(group => group.key).filter(key => requested.has(key));
+}
+
+async function listStudents(request, env) {
+  requireSetup(env, ["DB"]);
+  await requireSession(request, env, "staff");
+  const rows = await env.DB.prepare(
+    `SELECT id, login_id, display_name, class_keys, status, locked_until, created_at
+     FROM students
+     ORDER BY status ASC, display_name COLLATE NOCASE ASC
+     LIMIT 500`
+  ).all();
+  return json({
+    classes: CLASS_GROUPS,
+    students: rows.results.map(studentSummary)
+  });
+}
+
+function studentSummary(row) {
+  return {
+    id: row.id,
+    loginId: row.login_id,
+    name: row.display_name,
+    classes: validClassKeys(String(row.class_keys || "").split(",")),
+    status: row.status === "active" ? "active" : "inactive",
+    locked: Boolean(row.locked_until && row.locked_until > new Date().toISOString()),
+    createdAt: row.created_at
+  };
+}
+
+async function createStudent(request, env) {
+  requireSetup(env, ["DB", "SESSION_SECRET"]);
+  await requireSession(request, env, "staff");
+  const body = await request.json();
+  const name = cleanStudentName(body.name);
+  const classes = validClassKeys(body.classes);
+  if (!name) return json({ error: "Enter the student's name" }, 400);
+  if (!classes.length) return json({ error: "Choose at least one class" }, 400);
+
+  const id = crypto.randomUUID();
+  const password = randomFromAlphabet(STUDENT_PASSWORD_ALPHABET, 8);
+  const salt = base64urlBytes(crypto.getRandomValues(new Uint8Array(16)));
+  const passwordHash = await studentPasswordHash(env, salt, password);
+  const now = new Date().toISOString();
+
+  let loginId = "";
+  for (let attempt = 0; attempt < 6 && !loginId; attempt += 1) {
+    const candidate = `lu${randomFromAlphabet("0123456789", 5)}`;
+    const taken = await env.DB.prepare("SELECT id FROM students WHERE login_id = ?1").bind(candidate).first();
+    if (!taken) loginId = candidate;
+  }
+  if (!loginId) return json({ error: "Could not create a login ID. Please try again." }, 500);
+
+  await env.DB.prepare(
+    `INSERT INTO students (id, login_id, display_name, class_keys, password_salt, password_hash, password_version, status, failed_logins, locked_until, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'active', 0, NULL, ?7, ?8)`
+  ).bind(id, loginId, name, classes.join(","), salt, passwordHash, now, now).run();
+
+  return json({
+    ok: true,
+    student: { id, loginId, name, classes, status: "active", locked: false, createdAt: now },
+    password: displayStudentPassword(password)
+  });
+}
+
+async function updateStudent(request, env, url) {
+  requireSetup(env, ["DB", "SESSION_SECRET"]);
+  await requireSession(request, env, "staff");
+  const studentId = studentIdFromUrl(url);
+  const existing = studentId
+    ? await env.DB.prepare(
+      "SELECT id, login_id, display_name, class_keys, status, locked_until, created_at, password_version FROM students WHERE id = ?1"
+    ).bind(studentId).first()
+    : null;
+  if (!existing) return json({ error: "Student not found" }, 404);
+
+  const body = await request.json();
+  const name = body.name === undefined ? existing.display_name : cleanStudentName(body.name);
+  const classes = body.classes === undefined
+    ? validClassKeys(String(existing.class_keys || "").split(","))
+    : validClassKeys(body.classes);
+  const status = body.status === undefined
+    ? existing.status
+    : body.status === "active" ? "active" : "inactive";
+  if (!name) return json({ error: "Enter the student's name" }, 400);
+  if (!classes.length) return json({ error: "Choose at least one class" }, 400);
+
+  const now = new Date().toISOString();
+  let password = "";
+  if (body.resetPassword === true) {
+    password = randomFromAlphabet(STUDENT_PASSWORD_ALPHABET, 8);
+    const salt = base64urlBytes(crypto.getRandomValues(new Uint8Array(16)));
+    await env.DB.prepare(
+      `UPDATE students
+       SET display_name = ?1, class_keys = ?2, status = ?3, password_salt = ?4, password_hash = ?5,
+           password_version = ?6, failed_logins = 0, locked_until = NULL, updated_at = ?7
+       WHERE id = ?8`
+    ).bind(
+      name,
+      classes.join(","),
+      status,
+      salt,
+      await studentPasswordHash(env, salt, password),
+      Number(existing.password_version || 1) + 1,
+      now,
+      studentId
+    ).run();
+  } else {
+    await env.DB.prepare(
+      "UPDATE students SET display_name = ?1, class_keys = ?2, status = ?3, updated_at = ?4 WHERE id = ?5"
+    ).bind(name, classes.join(","), status, now, studentId).run();
+  }
+
+  return json({
+    ok: true,
+    student: studentSummary({
+      ...existing,
+      display_name: name,
+      class_keys: classes.join(","),
+      status,
+      locked_until: password ? null : existing.locked_until
+    }),
+    ...(password ? { password: displayStudentPassword(password) } : {})
+  });
+}
+
+// Deleting a student also retires their photos: they are expired at once (so
+// nothing can be served) and the nightly cleanup removes them from storage.
+async function deleteStudent(request, env, url) {
+  requireSetup(env, ["DB"]);
+  await requireSession(request, env, "staff");
+  const studentId = studentIdFromUrl(url);
+  if (!studentId) return json({ error: "Student not found" }, 404);
+  await env.DB.batch([
+    expireStudentPhotosStatement(env, studentId, new Date().toISOString(), null),
+    env.DB.prepare("DELETE FROM students WHERE id = ?1").bind(studentId)
+  ]);
+  return json({ ok: true });
+}
+
+// Expire a student's live photos, optionally only those in months before `beforeDate`.
+function expireStudentPhotosStatement(env, studentId, now, beforeDate) {
+  return env.DB.prepare(
+    `UPDATE photos SET expires_at = ?1
+     WHERE expires_at > ?1
+       AND id IN (
+         SELECT pp.photo_id FROM post_photos pp
+         JOIN posts p ON p.id = pp.post_id
+         WHERE p.week_slug = ?2 AND p.group_key = ?3
+           ${beforeDate ? "AND p.post_date < ?4" : ""}
+       )`
+  ).bind(now, STUDENT_POST_SLUG, studentGroupKey(studentId), ...(beforeDate ? [beforeDate] : []));
+}
+
+async function listStudentAlbums(request, env) {
+  requireSetup(env, ["DB"]);
+  await requireSession(request, env, "staff");
+  const now = new Date().toISOString();
+  const rows = await env.DB.prepare(
+    `SELECT p.id, p.post_date, p.group_key, s.id AS student_id, s.display_name, s.class_keys
+     FROM posts p
+     LEFT JOIN students s ON 'student:' || s.id = p.group_key
+     WHERE p.week_slug = ?1
+       AND EXISTS (
+         SELECT 1 FROM post_photos pp
+         JOIN photos ph ON ph.id = pp.photo_id
+         WHERE pp.post_id = p.id AND ph.expires_at > ?2
+       )
+     ORDER BY p.post_date DESC, s.display_name COLLATE NOCASE ASC
+     LIMIT 500`
+  ).bind(STUDENT_POST_SLUG, now).all();
+  const postIds = rows.results.map(post => post.id);
+  const photos = postIds.length ? await studentPhotosForPosts(env, postIds, now) : new Map();
+  return json({
+    classes: CLASS_GROUPS,
+    albums: rows.results.map(post => albumSummary(post, photos.get(post.id) || [], {
+      id: post.student_id || String(post.group_key).replace("student:", ""),
+      name: post.display_name || "(deleted student)",
+      classes: validClassKeys(String(post.class_keys || "").split(","))
+    }))
+  });
+}
+
+async function addStudentAlbumPhotos(request, env) {
+  requireSetup(env, ["DB", "PHOTOS"]);
+  const session = await requireSession(request, env, "staff");
+  const form = await request.formData();
+  const studentId = String(form.get("student") || "").trim();
+  const month = String(form.get("month") || "").trim();
+  const requestedUploadId = String(form.get("upload_id") || "").trim();
+  const uploadId = /^[a-zA-Z0-9_-]{16,100}$/.test(requestedUploadId) ? requestedUploadId : "";
+  const files = form.getAll("photos").filter(value => value && typeof value === "object" && value.size);
+
+  const student = studentId
+    ? await env.DB.prepare("SELECT id FROM students WHERE id = ?1").bind(studentId).first()
+    : null;
+  if (!student) return json({ error: "Choose a student" }, 400);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "Choose the month" }, 400);
+  if (!files.length) return json({ error: "Add at least one photo" }, 400);
+  if (files.length > MAX_DAILY_UPLOAD) {
+    return json({ error: `Upload up to ${MAX_DAILY_UPLOAD} photos at a time` }, 400);
+  }
+  const invalidFile = files.find(file =>
+    (!PHOTO_CONTENT_TYPES.has(file.type) && !PHOTO_FILENAME_PATTERN.test(file.name || "")) ||
+    file.size > MAX_PHOTO_BYTES
+  );
+  if (invalidFile) {
+    return json({ error: "Photos must be JPEG, PNG, WebP, HEIC, or HEIF files no larger than 20 MB each" }, 400);
+  }
+
+  const now = new Date();
+  const nowText = now.toISOString();
+  const albumDate = `${month}-01`;
+  const groupKey = studentGroupKey(student.id);
+
+  // Adding to an older month than the family can already see would be deleted
+  // straight away by the replacement rule, so refuse it instead.
+  const newest = await env.DB.prepare(
+    `SELECT MAX(p.post_date) AS newest
+     FROM posts p
+     WHERE p.week_slug = ?1 AND p.group_key = ?2
+       AND EXISTS (
+         SELECT 1 FROM post_photos pp
+         JOIN photos ph ON ph.id = pp.photo_id
+         WHERE pp.post_id = p.id AND ph.expires_at > ?3
+       )`
+  ).bind(STUDENT_POST_SLUG, groupKey, nowText).first();
+  if (newest?.newest && newest.newest > albumDate) {
+    return json({ error: "This student already has photos for a later month. Add these to that month or choose the later month." }, 409);
+  }
+
+  const expiresAt = new Date(now.getTime() + STUDENT_PHOTO_MAX_DAYS * 86400000).toISOString();
+  const createdBy = session.email || session.subject || "staff";
+  const postId = `student-${student.id}-${month}`;
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO posts (id, group_key, week_slug, post_date, title, body, activities, status, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, '', '', 'published', ?6, ?7, ?8)"
+  ).bind(postId, groupKey, STUDENT_POST_SLUG, albumDate, month, createdBy, nowText, nowText).run();
+
+  if (uploadId) {
+    const existingUpload = await env.DB.prepare(
+      "SELECT id FROM photos WHERE id = ?1 LIMIT 1"
+    ).bind(uploadId).first();
+    if (existingUpload) return json({ ok: true, postId, added: 0, duplicate: true, month });
+  }
+  const orderRow = await env.DB.prepare(
+    "SELECT COALESCE(MAX(sort_order), -1) AS last_order FROM post_photos WHERE post_id = ?1"
+  ).bind(postId).first();
+  const firstSortOrder = Number(orderRow?.last_order ?? -1) + 1;
+
+  for (let start = 0; start < files.length; start += UPLOAD_CONCURRENCY) {
+    await Promise.all(
+      files.slice(start, start + UPLOAD_CONCURRENCY).map((file, offset) => storeUploadedPhoto(env, {
+        file,
+        photoId: uploadId && files.length === 1 ? uploadId : crypto.randomUUID(),
+        keyPrefix: `portal/student/${student.id}/${month}`,
+        postId,
+        sortOrder: firstSortOrder + start + offset,
+        uploadedBy: createdBy,
+        now: nowText,
+        expiresAt
+      }))
+    );
+  }
+
+  // The new month is in place, so the previous months' photos go now.
+  // Done only after a successful upload, so a failed one never empties the album.
+  await expireStudentPhotosStatement(env, student.id, nowText, albumDate).run();
+
+  return json({ ok: true, postId, added: files.length, month });
+}
+
+// Runs from the daily cron trigger. Storage is removed first: if the database
+// step then fails, the rows are already unreadable (expires_at has passed) and
+// the next run retries them, so nothing expired can linger in R2 unnoticed.
+async function purgeExpiredPhotos(env, now = new Date()) {
+  requireSetup(env, ["DB", "PHOTOS"]);
+  const cutoff = now.toISOString();
+  let deleted = 0;
+  for (let batch = 0; batch < EXPIRY_MAX_BATCHES; batch += 1) {
+    const expired = await env.DB.prepare(
+      `SELECT id, r2_key, thumbnail_r2_key
+       FROM photos
+       WHERE expires_at IS NOT NULL AND expires_at <= ?1
+       LIMIT ${EXPIRY_BATCH_SIZE}`
+    ).bind(cutoff).all();
+    if (!expired.results.length) break;
+
+    const objectKeys = expired.results.flatMap(photo => [photo.r2_key, photo.thumbnail_r2_key].filter(Boolean));
+    if (objectKeys.length) await env.PHOTOS.delete(objectKeys);
+
+    const ids = expired.results.map(photo => photo.id);
+    const placeholders = ids.map((_, index) => `?${index + 1}`).join(",");
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM album_photos WHERE photo_id IN (${placeholders})`).bind(...ids),
+      env.DB.prepare(`DELETE FROM post_photos WHERE photo_id IN (${placeholders})`).bind(...ids),
+      env.DB.prepare(`DELETE FROM photos WHERE id IN (${placeholders})`).bind(...ids)
+    ]);
+    deleted += ids.length;
+    if (expired.results.length < EXPIRY_BATCH_SIZE) break;
+  }
+
+  await env.DB.prepare(
+    "DELETE FROM posts WHERE week_slug = ?1 AND id NOT IN (SELECT post_id FROM post_photos)"
+  ).bind(STUDENT_POST_SLUG).run();
+  if (deleted) console.log(JSON.stringify({ message: "Expired student photos deleted", deleted }));
+  return { deleted };
+}
+
+function cleanStudentName(value) {
+  return String(value || "").replace(/\s+/g, " ").trim().slice(0, 60);
+}
+
+function normalizeLoginId(value) {
+  return String(value || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 40);
+}
+
+function normalizeStudentPassword(value) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 40);
+}
+
+function displayStudentPassword(password) {
+  return `${password.slice(0, 4)}-${password.slice(4)}`;
+}
+
+// Passwords are generated here, never chosen by families, so a keyed hash is
+// enough: without SESSION_SECRET a leaked database cannot be tested offline.
+// Rotating SESSION_SECRET therefore invalidates every student password.
+async function studentPasswordHash(env, salt, password) {
+  return hmac(env.SESSION_SECRET, `student-password:${salt}:${password}`);
+}
+
+function randomFromAlphabet(alphabet, length) {
+  const limit = 256 - (256 % alphabet.length);
+  let output = "";
+  while (output.length < length) {
+    const bytes = crypto.getRandomValues(new Uint8Array(length * 2));
+    for (const byte of bytes) {
+      if (byte < limit && output.length < length) output += alphabet[byte % alphabet.length];
+    }
+  }
+  return output;
+}
+
+function studentIdFromUrl(url) {
+  return decodeURIComponent(url.pathname.replace("/api/staff/students/", "")).trim();
 }
 
 async function photosForPosts(env, postIds) {

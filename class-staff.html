@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" type="image/png" href="/favicon-96.png?v=20261117">
+<link rel="stylesheet" href="/site.css">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>Student Photos Staff | Luana English School</title>
+<meta name="description" content="Luana English School staff dashboard for student photo albums and logins.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;600;700;800&family=Nunito:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="/portal.css">
+<link rel="stylesheet" href="/class-portal.css?v=20261113-student1">
+</head>
+<body class="portal-body" data-app="class-staff">
+<main class="portal-shell staff-shell" lang="en">
+  <section class="portal-hero">
+    <a class="portal-logo" href="/" aria-label="Luana English School home">
+      <img src="/images/optimized/logo-128.webp?v=20260814-transparent" alt="" width="72" height="72">
+      <span>Luana Student Photos Staff</span>
+    </a>
+    <div class="portal-hero-grid">
+      <div>
+        <p class="portal-kicker">Student photos dashboard</p>
+        <h1>Share each child&apos;s photos with their family.</h1>
+        <p class="portal-lead">At the end of each month, upload each student&apos;s photos. Their family signs in with the student&apos;s login and sees only that child&apos;s album. When the next month is uploaded, the previous month is deleted automatically.</p>
+      </div>
+      <form class="login-card" id="class-staff-login" hidden>
+        <h2>Staff login</h2>
+        <p>Use the private staff password. It is the same one as the summer staff page.</p>
+        <label>
+          Password
+          <input name="password" type="password" autocomplete="current-password" required placeholder="Staff password">
+        </label>
+        <button type="submit">Open dashboard</button>
+        <p class="form-note" id="class-staff-login-note"></p>
+      </form>
+    </div>
+  </section>
+
+  <section class="portal-content" id="class-staff-app" hidden>
+    <div class="portal-toolbar">
+      <div>
+        <p class="portal-kicker">Student tools</p>
+        <h2>Student photos</h2>
+      </div>
+      <div class="portal-actions">
+        <button type="button" data-class-view="manage" class="is-active">Albums</button>
+        <button type="button" data-class-view="upload">Add photos</button>
+        <button type="button" data-class-view="students">Student logins</button>
+        <button type="button" id="class-staff-signout">Sign out</button>
+      </div>
+    </div>
+
+    <div class="setup-banner" id="class-staff-setup-banner" hidden>
+      Backend setup is not finished yet. Apply migration 005 and deploy before using this page.
+    </div>
+
+    <section class="manage-panel" data-class-panel="manage" aria-labelledby="class-manage-title">
+      <div class="manage-heading">
+        <div>
+          <p class="portal-kicker">Staff view</p>
+          <h2 id="class-manage-title">Albums by student</h2>
+          <p>Each student has one album per month. Uploading a new month deletes the previous month. An album that is never replaced is deleted 90 days after upload.</p>
+        </div>
+        <button type="button" id="class-refresh">Refresh</button>
+      </div>
+      <label class="class-filter">
+        Show
+        <select id="class-manage-filter"></select>
+      </label>
+      <div class="manage-list" id="class-manage-list"></div>
+      <p class="form-note" id="class-manage-note" role="status"></p>
+    </section>
+
+    <form class="upload-panel" id="class-upload-form" data-class-panel="upload" hidden>
+      <div class="panel-intro">
+        <h3>Add photos</h3>
+        <p>Choose a student, select their photos, and upload. Repeat for each child. Only that student&apos;s family can see them.</p>
+      </div>
+      <div class="class-field-row">
+        <label>
+          Class
+          <select id="class-upload-class-filter"></select>
+        </label>
+        <label>
+          Student
+          <select name="student" id="class-upload-student" required></select>
+        </label>
+      </div>
+      <label>
+        Month
+        <select name="month" id="class-upload-month" required></select>
+      </label>
+      <p class="class-upload-warning" id="class-upload-warning" hidden></p>
+      <label class="drop-zone">
+        <input name="photos" type="file" accept="image/*" multiple required>
+        <span>Tap to select photos</span>
+        <small>You can choose many photos. They upload one at a time for reliability.</small>
+      </label>
+      <div class="preview-grid" id="class-upload-preview"></div>
+      <button type="submit" id="class-upload-submit">Upload photos</button>
+      <div class="upload-progress" id="class-upload-progress" hidden>
+        <progress id="class-upload-bar" value="0" max="1"></progress>
+        <span id="class-upload-label">0%</span>
+      </div>
+      <p class="form-note" id="class-upload-note" role="status"></p>
+    </form>
+
+    <section class="manage-panel" data-class-panel="students" aria-labelledby="class-students-title" hidden>
+      <div class="manage-heading">
+        <div>
+          <p class="portal-kicker">Family access</p>
+          <h2 id="class-students-title">Student logins</h2>
+          <p>Each student gets one login to share with their family. It opens only that student&apos;s photos. Classes are used to find students quickly when uploading.</p>
+        </div>
+      </div>
+
+      <form class="student-form" id="student-form">
+        <h3 id="student-form-title">Add a student</h3>
+        <label>
+          Student name
+          <input name="name" type="text" maxlength="60" required placeholder="e.g. Haruto S.">
+        </label>
+        <fieldset class="student-classes">
+          <legend>Classes</legend>
+          <div id="student-class-options"></div>
+        </fieldset>
+        <div class="student-form-actions">
+          <button type="submit" id="student-submit">Create login</button>
+          <button type="button" id="student-cancel" hidden>Cancel</button>
+        </div>
+        <p class="form-note" id="student-form-note" role="status"></p>
+      </form>
+
+      <div class="credential-card" id="credential-card" hidden>
+        <h3 id="credential-title">Login created</h3>
+        <p class="credential-warning">Copy this now. The password is not stored in a readable form and cannot be shown again. If it is lost, use &ldquo;New password&rdquo;.</p>
+        <dl>
+          <div><dt>Page</dt><dd id="credential-url"></dd></div>
+          <div><dt>Login ID</dt><dd id="credential-login"></dd></div>
+          <div><dt>Password</dt><dd id="credential-password"></dd></div>
+        </dl>
+        <div class="student-form-actions">
+          <button type="button" id="credential-copy">Copy message for the family</button>
+          <button type="button" id="credential-close">Done</button>
+        </div>
+        <p class="form-note" id="credential-note" role="status"></p>
+      </div>
+
+      <div class="student-list" id="student-list"></div>
+      <p class="form-note" id="student-list-note" role="status"></p>
+    </section>
+  </section>
+</main>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="album-browser-title" lang="en" hidden>
+  <section class="album-browser" id="album-browser">
+    <header class="album-browser-header">
+      <div>
+        <p>Luana Student Photos</p>
+        <h2 id="album-browser-title">All photos</h2>
+        <span id="album-browser-count"></span>
+      </div>
+      <div class="album-header-actions">
+        <button type="button" class="album-select-toggle" id="album-select-toggle">Select photos</button>
+        <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Close photos">&times;</button>
+      </div>
+    </header>
+    <div class="album-browser-grid" id="album-browser-grid"></div>
+    <div class="album-browser-sentinel" id="album-browser-sentinel" aria-hidden="true"></div>
+    <div class="album-selection-bar" id="album-selection-bar" hidden>
+      <div>
+        <strong id="album-selection-count">0 selected</strong>
+        <span id="album-selection-help">Tap the photos you want to delete</span>
+      </div>
+      <button type="button" id="album-select-all">Select all</button>
+      <button type="button" id="album-share-selected" disabled>Delete selected</button>
+    </div>
+  </section>
+  <section class="photo-viewer" id="photo-viewer" aria-label="Photo viewer" hidden>
+    <button type="button" class="viewer-back" id="viewer-back">‹ All photos</button>
+    <button type="button" class="lightbox-close" id="viewer-close" aria-label="Close photo">&times;</button>
+    <button type="button" class="lightbox-nav lightbox-prev" id="lightbox-prev" aria-label="Previous photo">&lsaquo;</button>
+    <div class="lightbox-image-stage" id="lightbox-image-stage">
+      <img id="lightbox-image" alt="">
+    </div>
+    <button type="button" class="lightbox-nav lightbox-next" id="lightbox-next" aria-label="Next photo">&rsaquo;</button>
+    <a class="photo-download" id="photo-download" href="#" download>Save photo</a>
+    <p class="lightbox-counter" id="lightbox-counter" aria-live="polite"></p>
+  </section>
+</div>
+
+<script src="/portal.js?v=20261113-class1"></script>
+<script src="/class-portal.js?v=20261113-student1"></script>
+</body>
+</html>
