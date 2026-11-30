@@ -602,8 +602,18 @@ test("the Summer School page presents four accessible, click-to-play recap video
   }
 });
 
-test("the October newsletter is the latest downloadable issue", async () => {
+test("the December newsletters are the latest downloadable issues", async () => {
   const html = await source("newsletter.html");
+  for (const issue of ["2026-12", "2026-12-prek"]) {
+    const issuePdf = await readFile(new URL(`../pdfs/newsletters/${issue}.pdf`, import.meta.url));
+    const issuePreview = await readFile(new URL(`../pdfs/newsletters/${issue}.webp`, import.meta.url));
+    assert.match(html, new RegExp(`href="pdfs/newsletters/${issue}\\.pdf"`));
+    assert.match(html, new RegExp(`src="pdfs/newsletters/${issue}\\.webp"`));
+    assert.equal(issuePdf.subarray(0, 4).toString(), "%PDF");
+    assert.equal(issuePreview.subarray(0, 4).toString(), "RIFF");
+  }
+  assert.match(html, /December 2026 · Pre-K/);
+  assert.ok(html.indexOf("December 2026") < html.indexOf("October 2026"));
   const octoberPdf = await readFile(new URL("../pdfs/newsletters/2026-10.pdf", import.meta.url));
   const octoberPreview = await readFile(new URL("../pdfs/newsletters/2026-10.webp", import.meta.url));
   const prekPdf = await readFile(new URL("../pdfs/newsletters/2026-09-prek.pdf", import.meta.url));
@@ -621,7 +631,8 @@ test("the October newsletter is the latest downloadable issue", async () => {
   assert.match(html, /September 2026/);
   assert.ok(html.indexOf("October 2026") < html.indexOf("September 2026"));
   assert.ok(html.indexOf("September 2026") < html.indexOf("August 2026"));
-  assert.equal((html.match(/class="new-badge">NEW/g) || []).length, 2);
+  // One on the 新1年生 flyer, two on the December issues.
+  assert.equal((html.match(/class="new-badge">NEW/g) || []).length, 3);
   assert.equal(octoberPdf.subarray(0, 4).toString(), "%PDF");
   assert.equal(octoberPreview.subarray(0, 4).toString(), "RIFF");
   assert.equal(prekPdf.subarray(0, 4).toString(), "%PDF");
@@ -759,7 +770,7 @@ test("every archive card uses a pre-rendered thumbnail, not a PDF drawn in the b
   }
 
   const cards = html.match(/<a href="pdfs\/[^"]+\.pdf"[\s\S]*?<\/a>/g) || [];
-  assert.equal(cards.length, 15, "eight flyers and seven newsletters");
+  assert.equal(cards.length, 17, "eight flyers and nine newsletters");
 
   for (const card of cards) {
     const pdf = card.match(/href="(pdfs\/[^"]+\.pdf)"/)[1];
