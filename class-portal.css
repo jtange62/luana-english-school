@@ -416,12 +416,18 @@
   transform: translate(-50%, -50%);
 }
 
+/* Phone videos are usually portrait and desktop ones landscape, so the box is
+   tall and wide and Drive's player fits the video inside it with black bars.
+   A fixed 16:9 box cut off Drive's controls on phones. */
 .lightbox-video {
-  width: min(94vw, 960px);
-  max-height: 80vh;
-  aspect-ratio: 16 / 9;
+  width: min(94vw, 1000px);
+  height: min(80vh, 760px);
   border: 0;
   border-radius: 8px;
+  background: #000;
+}
+
+.photo-viewer.is-video {
   background: #000;
 }
 
@@ -466,8 +472,11 @@
 }
 
 @media (max-width: 640px) {
+  /* Leaves room for the back/close buttons above and the save button below. */
   .lightbox-video {
     width: 100vw;
+    height: calc(100vh - 220px);
+    height: calc(100dvh - 220px);
     border-radius: 0;
   }
 }

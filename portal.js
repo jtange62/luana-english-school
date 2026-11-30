@@ -268,6 +268,7 @@ function updateLightbox() {
   if (!image || !photo) return;
   // Student videos live in Google Drive and play in Drive's own player.
   const video = photo.kind === "video" && photo.embedUrl;
+  document.getElementById("photo-viewer")?.classList.toggle("is-video", Boolean(video));
   let frame = document.getElementById("lightbox-video");
   if (video) {
     if (!frame && stage) {
