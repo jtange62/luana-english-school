@@ -304,7 +304,7 @@
             </div>
           </div>
           <div class="class-day-thumbs">
-            ${album.photos.slice(0, 8).map(photo => `<img src="${escapeAttribute(photo.thumbnailUrl)}" alt="" loading="lazy" decoding="async">`).join("")}
+            ${album.photos.slice(0, 8).map((photo, index) => `<button type="button" class="class-day-thumb" data-index="${index}" aria-label="Open ${photo.kind === "video" ? "video" : "photo"} ${index + 1}"><img src="${escapeAttribute(photo.thumbnailUrl)}" alt="" loading="lazy" decoding="async">${videoBadge(photo)}</button>`).join("")}
           </div>
         `;
         card.querySelector("[data-action=add]").addEventListener("click", () => {
@@ -316,7 +316,12 @@
           showPanel("upload");
         });
         card.querySelector("[data-action=open]").addEventListener("click", () => {
-          openGallery(album.photos, null, { action: "delete", onChanged: loadAlbums });
+          openGallery(album.photos, null, { action: "delete", browseFirst: true, onChanged: loadAlbums });
+        });
+        card.querySelectorAll(".class-day-thumb").forEach(button => {
+          button.addEventListener("click", () => {
+            openGallery(album.photos, Number(button.dataset.index), { action: "delete", browseFirst: true, onChanged: loadAlbums });
+          });
         });
         card.querySelector("[data-action=delete-album]").addEventListener("click", async () => {
           const label = `${album.student.name}, ${englishMonth(album.month)}`;

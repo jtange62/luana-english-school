@@ -729,7 +729,9 @@ function openGallery(photos, startIndex = null, options = {}) {
   document.body.classList.add("lightbox-open");
   if (startIndex === null) {
     showAlbumBrowser(true);
-    if (albumActionMode === "delete") setAlbumSelectionMode(true);
+    // browseFirst: open on the album so photos and videos can be viewed;
+    // staff press "Select photos" to start deleting.
+    if (albumActionMode === "delete" && !options.browseFirst) setAlbumSelectionMode(true);
   } else {
     showPhotoViewer(startIndex);
   }

@@ -378,7 +378,10 @@ test("daily photo collections keep parent navigation and a simple staff upload f
   assert.match(portal, /luana-album-photos\.zip/);
   assert.match(portal, /photos for one ZIP/);
   assert.match(portal, /link\.href = objectUrl/);
-  assert.match(portal, /albumActionMode === "delete"\) setAlbumSelectionMode\(true\)/);
+  // Summer staff still open straight into delete selection; only the student
+  // portal passes browseFirst so videos and photos can be viewed first.
+  assert.match(portal, /albumActionMode === "delete" && !options\.browseFirst\) setAlbumSelectionMode\(true\)/);
+  assert.match(portal, /openGallery\(post\.photos, null, \{ action: "delete", onChanged: loadStaffPosts \}\)/);
   assert.match(portal, /daily-photo-manage-card/);
   assert.doesNotMatch(portal, /class="daily-photo-cover"/);
   assert.match(portal, /isParentPresentation/);
