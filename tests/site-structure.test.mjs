@@ -488,6 +488,7 @@ test("private implementation files cannot become static assets", async () => {
     ".github",
     ".wrangler",
     ".claude",
+    "**/blurred",
     "docs",
     "migrations",
     "scripts",
@@ -497,6 +498,16 @@ test("private implementation files cannot become static assets", async () => {
   ]) {
     assert.ok(ignored.has(path), `${path} must be listed in .assetsignore`);
   }
+});
+
+test("album browser back navigation preserves state, keeps Japanese copy, and retries failed shares", async () => {
+  const portal = await source("portal.js");
+  assert.match(portal, /viewerBack\?\.addEventListener\("click", \(\) => showAlbumBrowser\(false\)\)/);
+  assert.match(portal, /parentView \? "選んだ写真を保存" : "Save selected photos"/);
+  assert.match(portal, /shareFilePromises\.delete\(index\)/);
+
+  const gallery = await source("gallery.html");
+  assert.doesNotMatch(gallery, /<img class="lb-img" id="lb-img" src=""/);
 });
 
 test("Worker configuration keeps required bindings and secrets", async () => {

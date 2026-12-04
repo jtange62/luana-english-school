@@ -406,7 +406,10 @@ function videoBadge(photo) {
 }
 
 function validUploadPhoto(file) {
-  const supported = UPLOAD_PHOTO_TYPES.has(file.type) || UPLOAD_PHOTO_NAME_PATTERN.test(file.name || "");
+  const type = String(file.type || "").trim().toLowerCase();
+  const supported = type && type !== "application/octet-stream"
+    ? UPLOAD_PHOTO_TYPES.has(type)
+    : UPLOAD_PHOTO_NAME_PATTERN.test(file.name || "");
   return supported && file.size <= MAX_UPLOAD_PHOTO_BYTES;
 }
 
@@ -515,6 +518,9 @@ function prepareShareFile(index) {
     return new File([blob], `luana-photo-${String(index + 1).padStart(2, "0")}.${extension}`, {
       type
     });
+  }).catch(error => {
+    shareFilePromises.delete(index);
+    throw error;
   });
   shareFilePromises.set(index, promise);
   return promise;
@@ -583,28 +589,39 @@ async function shareSelectedPhotos() {
     if (help) help.textContent = `Preparing 0 of ${indexes.length} photos for one ZIP…`;
     let prepared = 0;
     try {
-      const files = await Promise.all(indexes.map(async index => {
-        const response = await fetch(photoUrlWithParameter(lightboxPhotos[index], "download=1"), {
-          credentials: "same-origin"
-        });
-        if (!response.ok) throw new Error("Could not download photo");
-        const blob = await response.blob();
-        const extensionByType = {
-          "image/jpeg": "jpg",
-          "image/png": "png",
-          "image/webp": "webp",
-          "image/heic": "heic",
-          "image/heif": "heif"
-        };
-        const extension = extensionByType[blob.type] || "jpg";
-        const uniqueId = String(lightboxPhotos[index].id || index + 1).replace(/[^a-z0-9_-]/gi, "-");
-        prepared += 1;
-        if (help) help.textContent = `Preparing ${prepared} of ${indexes.length} photos for one ZIP…`;
-        return {
-          name: `luana-photo-${String(index + 1).padStart(3, "0")}-${uniqueId}.${extension}`,
-          bytes: new Uint8Array(await blob.arrayBuffer())
-        };
-      }));
+      const files = new Array(indexes.length);
+      let nextPosition = 0;
+      const downloadNext = async () => {
+        while (nextPosition < indexes.length) {
+          const position = nextPosition;
+          nextPosition += 1;
+          const index = indexes[position];
+          const response = await fetch(photoUrlWithParameter(lightboxPhotos[index], "download=1"), {
+            credentials: "same-origin"
+          });
+          if (!response.ok) throw new Error("Could not download photo");
+          const blob = await response.blob();
+          const extensionByType = {
+            "image/jpeg": "jpg",
+            "image/png": "png",
+            "image/webp": "webp",
+            "image/heic": "heic",
+            "image/heif": "heif"
+          };
+          const extension = extensionByType[blob.type] || "jpg";
+          const uniqueId = String(lightboxPhotos[index].id || index + 1).replace(/[^a-z0-9_-]/gi, "-");
+          prepared += 1;
+          if (help) help.textContent = `Preparing ${prepared} of ${indexes.length} photos for one ZIP…`;
+          files[position] = {
+            name: `luana-photo-${String(index + 1).padStart(3, "0")}-${uniqueId}.${extension}`,
+            bytes: new Uint8Array(await blob.arrayBuffer())
+          };
+        }
+      };
+      await Promise.all(Array.from(
+        { length: Math.min(4, indexes.length) },
+        () => downloadNext()
+      ));
       const objectUrl = URL.createObjectURL(createStoredZip(files));
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -691,7 +708,9 @@ function showAlbumBrowser(reset = false) {
   if (viewer) viewer.hidden = true;
   browser.hidden = false;
   if (reset) setAlbumSelectionMode(false);
-  if (count) count.textContent = `${lightboxPhotos.length}枚`;
+  if (count) count.textContent = isParentPresentation()
+    ? `${lightboxPhotos.length}枚`
+    : `${lightboxPhotos.length} photo${lightboxPhotos.length === 1 ? "" : "s"}`;
   if (reset || !grid.children.length) {
     grid.innerHTML = "";
     albumRenderCount = 0;
@@ -713,15 +732,25 @@ function showAlbumBrowser(reset = false) {
 function openGallery(photos, startIndex = null, options = {}) {
   const box = document.getElementById("lightbox");
   if (!box || !photos?.length) return;
+  const grid = document.getElementById("album-browser-grid");
+  if (grid) grid.innerHTML = "";
+  albumRenderCount = 0;
   lightboxPhotos = photos;
   albumActionMode = options.action === "delete" ? "delete" : "save";
   galleryChanged = options.onChanged || null;
+  const parentView = isParentPresentation();
   const selectToggle = document.getElementById("album-select-toggle");
   const actionButton = document.getElementById("album-share-selected");
   const selectAll = document.getElementById("album-select-all");
-  if (selectToggle) selectToggle.textContent = albumActionMode === "delete" ? "Select photos" : "Save multiple";
+  if (selectToggle) {
+    selectToggle.textContent = albumActionMode === "delete"
+      ? "Select photos"
+      : parentView ? "写真をまとめて保存" : "Save multiple";
+  }
   if (actionButton) {
-    actionButton.textContent = albumActionMode === "delete" ? "Delete selected" : "Save selected photos";
+    actionButton.textContent = albumActionMode === "delete"
+      ? "Delete selected"
+      : parentView ? "選んだ写真を保存" : "Save selected photos";
     actionButton.classList.toggle("delete-selected", albumActionMode === "delete");
   }
   if (selectAll) selectAll.hidden = albumActionMode !== "delete" && !isStaffPresentation();
@@ -765,7 +794,7 @@ function setupLightbox() {
   if (!box || !close) return;
   close.addEventListener("click", closeGallery);
   viewerClose?.addEventListener("click", closeGallery);
-  viewerBack?.addEventListener("click", showAlbumBrowser);
+  viewerBack?.addEventListener("click", () => showAlbumBrowser(false));
   selectToggle?.addEventListener("click", () => setAlbumSelectionMode(!albumSelectionMode));
   selectAll?.addEventListener("click", () => {
     if (selectedPhotoIndexes.size === lightboxPhotos.length) selectedPhotoIndexes.clear();
@@ -973,7 +1002,7 @@ function renderDailyCollections(container, posts, decorateCard) {
       <header class="daily-collection-heading">
         <p>${formatDailyDate(group.date)}</p>
         <h3>${escapeText(day.title)}</h3>
-        <span>${dailyPost.photos.length} photos</span>
+        <span>${isParentPresentation() ? `${dailyPost.photos.length}枚` : `${dailyPost.photos.length} photo${dailyPost.photos.length === 1 ? "" : "s"}`}</span>
       </header>
       <div class="daily-albums"></div>
     `;
@@ -1425,7 +1454,12 @@ async function initDailyStaff() {
 
   function renderStaffDays() {
     const week = weekFor(selectedWeek);
-    const postsByDate = new Map(posts.map(post => [post.date, post]));
+    const postsByDate = new Map();
+    groupPostsByDate(posts).forEach(group => {
+      const photos = group.posts.flatMap(post => post.photos || []);
+      const photoCount = photos.length || group.posts.reduce((total, post) => total + Number(post.photoCount || 0), 0);
+      postsByDate.set(group.date, { ...group.posts[0], photos, photoCount });
+    });
     const counts = new Map(SUMMER_WEEKS.map(item => [
       item.slug,
       item.days.filter(day => postsByDate.get(day.date)?.photos?.length).length

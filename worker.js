@@ -26,7 +26,19 @@ const MAX_DAILY_UPLOAD = 10;
 const UPLOAD_CONCURRENCY = 4;
 const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
 const PHOTO_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
+const PHOTO_CONTENT_TYPE_BY_EXTENSION = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  heic: "image/heic",
+  heif: "image/heif"
+};
 const PHOTO_FILENAME_PATTERN = /\.(?:jpe?g|png|webp|heic|heif)$/i;
+const PHOTO_RESPONSE_SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'; sandbox"
+};
 const PHOTO_WIDTH = 1600;
 const THUMBNAIL_WIDTH = 480;
 const CLASS_GROUPS = [
@@ -85,11 +97,13 @@ export default {
         message: error?.message || String(error),
         stack: error?.stack || ""
       });
+      const status = error?.status || 500;
+      const exposeMessage = status < 500 || Boolean(error?.setupRequired) || Boolean(error?.videoSetupRequired);
       return json({
-        error: error.message || "Something went wrong",
-        setupRequired: Boolean(error.setupRequired),
-        ...(error.videoSetupRequired ? { videoSetupRequired: true } : {})
-      }, error.status || 500);
+        error: exposeMessage ? (error?.message || "Request failed") : "Something went wrong",
+        setupRequired: Boolean(error?.setupRequired),
+        ...(error?.videoSetupRequired ? { videoSetupRequired: true } : {})
+      }, status);
     }
   },
 
@@ -133,7 +147,7 @@ async function handleApi(request, env, url) {
 
 async function passwordLogin(request, env) {
   requireSetup(env, ["SESSION_SECRET"]);
-  const body = await request.json();
+  const body = await readJsonBody(request);
   const audience = body.audience === "staff" ? "staff" : "parent";
   const password = String(body.password || "");
 
@@ -190,7 +204,7 @@ function setupError(message) {
 
 async function requestLogin(request, env) {
   requireSetup(env, ["DB"]);
-  const body = await request.json();
+  const body = await readJsonBody(request);
   const email = normalizeEmail(body.email);
   const audience = body.audience === "staff" ? "staff" : "parent";
   if (!email) return json({ error: "Email is required" }, 400);
@@ -236,17 +250,21 @@ async function verifyLogin(request, env, url) {
   if (!token) return text("Missing token", 400);
 
   const tokenHash = await sha256(token);
+  const nowIso = new Date().toISOString();
+  const updateResult = await env.DB.prepare(
+    "UPDATE login_tokens SET used_at = ?1 WHERE token_hash = ?2 AND used_at IS NULL AND expires_at >= ?1"
+  ).bind(nowIso, tokenHash).run();
+  if (updateResult?.meta && updateResult.meta.changes !== 1) {
+    return text("This login link is expired or already used.", 401);
+  }
+
   const row = await env.DB.prepare(
     "SELECT email, role, expires_at, used_at FROM login_tokens WHERE token_hash = ?1"
   ).bind(tokenHash).first();
 
-  if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) {
+  if (!row || row.used_at !== nowIso || new Date(row.expires_at).getTime() < Date.now()) {
     return text("This login link is expired or already used.", 401);
   }
-
-  await env.DB.prepare(
-    "UPDATE login_tokens SET used_at = ?1 WHERE token_hash = ?2"
-  ).bind(new Date().toISOString(), tokenHash).run();
 
   const session = await signSession(env, {
     email: row.email,
@@ -391,9 +409,9 @@ async function staffAlbums(env) {
 }
 
 async function createStaffPost(request, env) {
-  requireSetup(env, ["DB", "PHOTOS"]);
+  requireSetup(env, ["DB", "PHOTOS", "IMAGES"]);
   const session = await requireSession(request, env, "staff");
-  const form = await request.formData();
+  const form = await readFormBody(request);
   const date = String(form.get("date") || "").trim();
   const requestedUploadId = String(form.get("upload_id") || "").trim();
   const uploadId = /^[a-zA-Z0-9_-]{16,100}$/.test(requestedUploadId) ? requestedUploadId : "";
@@ -405,10 +423,7 @@ async function createStaffPost(request, env) {
   if (files.length > MAX_DAILY_UPLOAD) {
     return json({ error: `Upload up to ${MAX_DAILY_UPLOAD} photos at a time` }, 400);
   }
-  const invalidFile = files.find(file =>
-    (!PHOTO_CONTENT_TYPES.has(file.type) && !PHOTO_FILENAME_PATTERN.test(file.name || "")) ||
-    file.size > MAX_PHOTO_BYTES
-  );
+  const invalidFile = files.find(file => !isValidPhotoFile(file));
   if (invalidFile) {
     return json({ error: "Photos must be JPEG, PNG, WebP, HEIC, or HEIF files no larger than 20 MB each" }, 400);
   }
@@ -479,14 +494,13 @@ async function storeUploadedPhoto(env, { file, photoId, keyPrefix, postId, sortO
   } catch (error) {
     if (!isImagesQuotaError(error)) throw error;
     fullImage = await file.arrayBuffer();
-    contentType = file.type || "application/octet-stream";
     extension = photoExtension(file);
+    contentType = safePhotoContentType(file, extension);
   }
   const key = `${keyPrefix}/${photoId}.${extension}`;
   const thumbnailKey = thumbnail ? `${keyPrefix}/${photoId}-thumb.webp` : null;
   let fullStored = false;
   let thumbnailStored = false;
-  let photoRowStored = false;
   try {
     const storageOperations = [env.PHOTOS.put(key, fullImage, {
       httpMetadata: { contentType }
@@ -524,11 +538,14 @@ async function storeUploadedPhoto(env, { file, photoId, keyPrefix, postId, sortO
         "INSERT INTO post_photos (post_id, photo_id, sort_order) VALUES (?1, ?2, ?3)"
       ).bind(postId, photoId, sortOrder)
     ]);
-    photoRowStored = true;
   } catch (error) {
-    if (photoRowStored) await env.DB.prepare("DELETE FROM photos WHERE id = ?1").bind(photoId).run();
-    if (thumbnailStored) await env.PHOTOS.delete(thumbnailKey);
-    if (fullStored) await env.PHOTOS.delete(key);
+    const keysToRemove = [
+      thumbnailStored ? thumbnailKey : null,
+      fullStored ? key : null
+    ].filter(Boolean);
+    if (keysToRemove.length) {
+      await Promise.allSettled(keysToRemove.map(objectKey => env.PHOTOS.delete(objectKey)));
+    }
     throw error;
   }
 }
@@ -547,6 +564,29 @@ function isImagesQuotaError(error) {
   return /IMAGES_TRANSFORM_ERROR 9422|unique transformations.*exhausted/i.test(error?.message || "");
 }
 
+function isValidPhotoFile(file) {
+  if (!file || typeof file !== "object" || !file.size || file.size > MAX_PHOTO_BYTES) return false;
+  const type = String(file.type || "").trim().toLowerCase();
+  if (type && type !== "application/octet-stream") {
+    return PHOTO_CONTENT_TYPES.has(type);
+  }
+  return PHOTO_FILENAME_PATTERN.test(file.name || "");
+}
+
+function safePhotoContentType(file, extension) {
+  const type = String(file.type || "").trim().toLowerCase();
+  if (PHOTO_CONTENT_TYPES.has(type)) return type;
+  return PHOTO_CONTENT_TYPE_BY_EXTENSION[extension] || "application/octet-stream";
+}
+
+function allowedStoredContentType(contentType, fallbackContentType) {
+  const primary = String(contentType || "").trim().toLowerCase();
+  if (PHOTO_CONTENT_TYPES.has(primary)) return primary;
+  const fallback = String(fallbackContentType || "").trim().toLowerCase();
+  if (PHOTO_CONTENT_TYPES.has(fallback)) return fallback;
+  return "application/octet-stream";
+}
+
 function photoExtension(file) {
   const match = String(file.name || "").match(/\.(jpe?g|png|webp|heic|heif)$/i);
   if (match) return match[1].toLowerCase().replace("jpeg", "jpg");
@@ -557,7 +597,7 @@ async function updateStaffPost(request, env, url) {
   requireSetup(env, ["DB"]);
   await requireSession(request, env, "staff");
   const postId = postIdFromUrl(url);
-  const body = await request.json();
+  const body = await readJsonBody(request);
   const group = String(body.group || "").trim();
   const date = String(body.date || "").trim();
   const title = String(body.title || "").trim();
@@ -602,6 +642,7 @@ async function deleteStaffPost(request, env, url) {
     [photo.r2_key, photo.thumbnail_r2_key].filter(Boolean)
   );
   await env.DB.batch([
+    env.DB.prepare("UPDATE albums SET cover_photo_id = NULL WHERE cover_photo_id IN (SELECT photo_id FROM post_photos WHERE post_id = ?1)").bind(postId),
     env.DB.prepare("DELETE FROM album_photos WHERE photo_id IN (SELECT photo_id FROM post_photos WHERE post_id = ?1)").bind(postId),
     env.DB.prepare("DELETE FROM post_photos WHERE post_id = ?1").bind(postId),
     ...photos.results.map(photo => env.DB.prepare("DELETE FROM photos WHERE id = ?1").bind(photo.id)),
@@ -617,7 +658,7 @@ async function deleteStaffPost(request, env, url) {
 async function deleteStaffPhoto(request, env, url) {
   requireSetup(env, ["DB", "PHOTOS"]);
   await requireSession(request, env, "staff");
-  const photoId = decodeURIComponent(url.pathname.replace("/api/staff/photos/", "")).trim();
+  const photoId = safeDecodeSegment(url.pathname.replace("/api/staff/photos/", "")).trim();
   if (!photoId) return json({ error: "Photo not found" }, 404);
 
   const photo = await env.DB.prepare(
@@ -633,6 +674,10 @@ async function deleteStaffPhoto(request, env, url) {
     env.DB.prepare("DELETE FROM post_photos WHERE photo_id = ?1").bind(photoId),
     env.DB.prepare("DELETE FROM photos WHERE id = ?1").bind(photoId)
   ]);
+
+  await env.DB.prepare(
+    "UPDATE albums SET cover_photo_id = NULL WHERE cover_photo_id = ?1"
+  ).bind(photoId).run();
 
   const remaining = await env.DB.prepare(
     "SELECT COUNT(*) AS count FROM post_photos WHERE post_id = ?1"
@@ -668,7 +713,7 @@ async function deletePhotoObjects(env, objectKeys, context) {
 async function getPhoto(request, env, url) {
   requireSetup(env, ["DB", "PHOTOS"]);
   const session = await requireSession(request, env);
-  const photoId = decodeURIComponent(url.pathname.replace("/api/photos/", ""));
+  const photoId = safeDecodeSegment(url.pathname.replace("/api/photos/", ""));
   if (!photoId) return json({ error: "Photo not found" }, 404);
 
   let photo = null;
@@ -726,6 +771,7 @@ async function getPhoto(request, env, url) {
       if (!response.ok) throw new Error("Could not prepare photo for saving");
       return new Response(response.body, {
         headers: {
+          ...PHOTO_RESPONSE_SECURITY_HEADERS,
           "content-type": "image/jpeg",
           "cache-control": cacheControl
         }
@@ -740,7 +786,8 @@ async function getPhoto(request, env, url) {
       if (!fallbackObject) return json({ error: "Photo not found" }, 404);
       return new Response(fallbackObject.body, {
         headers: {
-          "content-type": photo.content_type || fallbackObject.httpMetadata?.contentType || "application/octet-stream",
+          ...PHOTO_RESPONSE_SECURITY_HEADERS,
+          "content-type": allowedStoredContentType(photo.content_type, fallbackObject.httpMetadata?.contentType),
           "cache-control": cacheControl
         }
       });
@@ -748,9 +795,10 @@ async function getPhoto(request, env, url) {
   }
 
   const headers = {
+    ...PHOTO_RESPONSE_SECURITY_HEADERS,
     "content-type": thumbnailRequested && photo.thumbnail_r2_key
       ? "image/webp"
-      : photo.content_type || object.httpMetadata?.contentType || "application/octet-stream",
+      : allowedStoredContentType(photo.content_type, object.httpMetadata?.contentType),
     "cache-control": cacheControl
   };
   if (url.searchParams.get("download") === "1" && !thumbnailRequested) {
@@ -1934,7 +1982,7 @@ async function requireSession(request, env, role) {
 
 async function optionalSession(request, env, role) {
   const cookie = request.headers.get("cookie") || "";
-  const match = cookie.match(new RegExp(`${COOKIE_NAME}=([^;]+)`));
+  const match = cookie.match(new RegExp(`(?:^|;\\s*)${COOKIE_NAME}=([^;]+)`));
   if (!match) return null;
   let session = null;
   try {
@@ -2004,12 +2052,17 @@ async function constantEqual(left, right) {
 }
 
 function base64url(value) {
-  return btoa(unescape(encodeURIComponent(value))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  return base64urlBytes(new TextEncoder().encode(value));
 }
 
 function atobUrl(value) {
   const padded = value.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
-  return decodeURIComponent(escape(atob(padded)));
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 function base64urlBytes(bytes) {
@@ -2032,9 +2085,43 @@ function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
 
+function badRequestError(message) {
+  const error = new Error(message);
+  error.status = 400;
+  return error;
+}
+
+async function readJsonBody(request) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    throw badRequestError("Invalid JSON body");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw badRequestError("Invalid JSON body");
+  }
+  return body;
+}
+
+async function readFormBody(request) {
+  try {
+    return await request.formData();
+  } catch {
+    throw badRequestError("Invalid form upload");
+  }
+}
+
+function safeDecodeSegment(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw badRequestError("Invalid request path");
+  }
+}
+
 function cleanReturnTo(returnTo) {
-  if (!returnTo || !returnTo.startsWith("/") || returnTo.startsWith("//")) return "/parents";
-  return returnTo;
+  return returnTo === "/staff" ? "/staff" : "/parents";
 }
 
 function photoDownloadDisposition(filename, photoId) {
@@ -2045,16 +2132,17 @@ function photoDownloadDisposition(filename, photoId) {
     .replace(/\.[^.]+$/, "")
     .trim()
     .slice(0, 100) || "luana-photo";
+  const safeId = String(photoId || "photo").replace(/[^a-zA-Z0-9_-]/g, "-");
   const unicodeName = `${base}.webp`;
   const encodedName = encodeURIComponent(unicodeName)
     .replaceAll("'", "%27")
     .replaceAll("(", "%28")
     .replaceAll(")", "%29");
-  return `attachment; filename="luana-photo-${photoId}.webp"; filename*=UTF-8''${encodedName}`;
+  return `attachment; filename="luana-photo-${safeId}.webp"; filename*=UTF-8''${encodedName}`;
 }
 
 function postIdFromUrl(url) {
-  return decodeURIComponent(url.pathname.replace("/api/staff/posts/", "")).trim();
+  return safeDecodeSegment(url.pathname.replace("/api/staff/posts/", "")).trim();
 }
 
 async function asset(request, env, pathname) {
@@ -2067,6 +2155,8 @@ function json(body, status = 200, headers = {}) {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
       ...headers
     }
   });
@@ -2075,6 +2165,9 @@ function json(body, status = 200, headers = {}) {
 function text(body, status = 200) {
   return new Response(body, {
     status,
-    headers: { "content-type": "text/plain; charset=utf-8" }
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "x-content-type-options": "nosniff"
+    }
   });
 }

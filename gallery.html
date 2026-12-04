@@ -800,7 +800,7 @@ window.addEventListener('resize',_fixSeasonalNav);
         <div class="photo-item" data-src="photos/Everyday%20Moments/June%202026/1780892863264.jpg"><img src="photos/gallery-optimized/480/Everyday%20Moments/June%202026/1780892863264.webp" alt="絵カードを見ながら遊ぶ子どもたち" loading="lazy" width="1477" height="1108" srcset="photos/gallery-optimized/480/Everyday%20Moments/June%202026/1780892863264.webp 480w, photos/gallery-optimized/960/Everyday%20Moments/June%202026/1780892863264.webp 960w" sizes="(max-width: 600px) calc(50vw - 24px), min(31vw, 360px)" decoding="async"></div>
         <div class="photo-item" data-src="photos/Everyday%20Moments/June%202026/1780895299591.jpg"><img src="photos/gallery-optimized/480/Everyday%20Moments/June%202026/1780895299591.webp" alt="壁に貼られた英語の文章を指さして読む子どもたち" loading="lazy" width="916" height="691" srcset="photos/gallery-optimized/480/Everyday%20Moments/June%202026/1780895299591.webp 480w, photos/gallery-optimized/960/Everyday%20Moments/June%202026/1780895299591.webp 960w" sizes="(max-width: 600px) calc(50vw - 24px), min(31vw, 360px)" decoding="async"></div>
         <div class="photo-item" data-src="photos/Everyday%20Moments/June%202026/1780895302559.jpg"><img src="photos/gallery-optimized/480/Everyday%20Moments/June%202026/1780895302559.webp" alt="床に座って絵カードのゲームを楽しむ子どもたち" loading="lazy" width="702" height="927" srcset="photos/gallery-optimized/480/Everyday%20Moments/June%202026/1780895302559.webp 480w, photos/gallery-optimized/960/Everyday%20Moments/June%202026/1780895302559.webp 960w" sizes="(max-width: 600px) calc(50vw - 24px), min(31vw, 360px)" decoding="async"></div>
-        <div class="photo-item" data-src="photos/Everyday%20Moments/June%202026/photo-01.jpg"><img src="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-01.webp" alt="「One Question A Day」の質問に英語で答えを書く子どもたち" width="1477" height="1109" srcset="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-01.webp 480w, photos/gallery-optimized/960/Everyday%20Moments/June%202026/photo-01.webp 960w" sizes="(max-width: 600px) calc(50vw - 24px), min(31vw, 360px)" decoding="async"></div>
+        <div class="photo-item" data-src="photos/Everyday%20Moments/June%202026/photo-01.jpg"><img src="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-01.webp" alt="「One Question A Day」の質問に英語で答えを書く子どもたち" loading="lazy" width="1477" height="1109" srcset="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-01.webp 480w, photos/gallery-optimized/960/Everyday%20Moments/June%202026/photo-01.webp 960w" sizes="(max-width: 600px) calc(50vw - 24px), min(31vw, 360px)" decoding="async"></div>
         <div class="photo-item" data-src="photos/Everyday%20Moments/June%202026/photo-02.jpg"><img src="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-02.webp" alt="公園でブランコを楽しむ子どもたち" loading="lazy" width="1540" height="1062" srcset="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-02.webp 480w, photos/gallery-optimized/960/Everyday%20Moments/June%202026/photo-02.webp 960w" sizes="(max-width: 600px) calc(50vw - 24px), min(31vw, 360px)" decoding="async"></div>
         <div class="photo-item" data-src="photos/Everyday%20Moments/June%202026/photo-03.jpg"><img src="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-03.webp" alt="マインクラフトの剣の絵を描く工作に取り組む子どもたち" loading="lazy" width="1108" height="1477" srcset="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-03.webp 480w, photos/gallery-optimized/960/Everyday%20Moments/June%202026/photo-03.webp 960w" sizes="(max-width: 600px) calc(50vw - 24px), min(31vw, 360px)" decoding="async"></div>
         <div class="photo-item" data-src="photos/Everyday%20Moments/June%202026/photo-04.jpg"><img src="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-04.webp" alt="手作りシールを並べてシール交換を楽しむ子どもたち" loading="lazy" width="1108" height="1477" srcset="photos/gallery-optimized/480/Everyday%20Moments/June%202026/photo-04.webp 480w, photos/gallery-optimized/960/Everyday%20Moments/June%202026/photo-04.webp 960w" sizes="(max-width: 600px) calc(50vw - 24px), min(31vw, 360px)" decoding="async"></div>
@@ -848,7 +848,7 @@ window.addEventListener('resize',_fixSeasonalNav);
 <div class="lb-overlay" id="lb" role="dialog" aria-modal="true" aria-label="写真ビューアー" aria-hidden="true">
   <button class="lb-close" id="lb-close" aria-label="Close">&#x2715;</button>
   <button class="lb-arrow lb-prev" id="lb-prev" aria-label="Previous">&#x2039;</button>
-  <img class="lb-img" id="lb-img" src="" alt="">
+  <img class="lb-img" id="lb-img" alt="">
   <button class="lb-arrow lb-next" id="lb-next" aria-label="Next">&#x203a;</button>
 </div>
 
@@ -988,6 +988,7 @@ document.querySelectorAll(".month-group[hidden]").forEach(group => {
   function close() {
     overlay.classList.remove("open");
     overlay.setAttribute("aria-hidden", "true");
+    lbImg.removeAttribute("src");
     document.body.style.overflow = "";
     if (returnFocus) returnFocus.focus();
   }

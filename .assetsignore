@@ -21,3 +21,5 @@ videos/summer-2026/*-original.mp4
 Claude outputs
 .gitignore
 .vscode
+**/blurred
+Luana_Owner_Expansion_Briefing.pdf
