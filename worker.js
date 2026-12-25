@@ -72,12 +72,8 @@ export default {
         url.pathname.startsWith("/migrations/") ||
         url.pathname.startsWith("/docs/")
       ) return text("Not found", 404);
-      if (url.pathname === "/parents") return asset(request, env, "/parents.html?v=20260727-visible-code1");
-      if (url.pathname === "/staff") return asset(request, env, "/staff.html");
-      if (url.pathname === "/class-photos") return asset(request, env, "/class-photos.html");
-      if (url.pathname === "/class-staff") return asset(request, env, "/class-staff.html");
       if (url.pathname.startsWith("/api/")) return await handleApi(request, env, url);
-      return asset(request, env);
+      return await asset(request, env);
     } catch (error) {
       console.error("Request failed", {
         method: request.method,
@@ -2057,9 +2053,34 @@ function postIdFromUrl(url) {
   return decodeURIComponent(url.pathname.replace("/api/staff/posts/", "")).trim();
 }
 
-async function asset(request, env, pathname) {
-  const target = pathname ? new Request(new URL(pathname, request.url), request) : request;
-  return env.ASSETS.fetch(target);
+async function asset(request, env) {
+  const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const path = new URL(request.url).pathname;
+  if (today <= "2026-12-31" || !/^\/(?:index|afterschool|fees|gallery|events|kinder|newsletter|peekaboo|preschool|summer)?$/.test(path)) {
+    return env.ASSETS.fetch(request);
+  }
+
+  // Don't reuse a pre-expiry HTML validator for the updated banner.
+  const headers = new Headers(request.headers);
+  headers.delete("If-None-Match");
+  headers.delete("If-Modified-Since");
+  const response = await env.ASSETS.fetch(new Request(request, { headers }));
+  if (!response.ok || !response.headers.get("Content-Type")?.includes("text/html")) return response;
+  const page = new Response(response.body, response);
+  page.headers.delete("ETag");
+  page.headers.delete("Last-Modified");
+  return new HTMLRewriter()
+    .on("[data-offer-until]", {
+      element(el) {
+        if (today > el.getAttribute("data-offer-until")) el.remove();
+      }
+    })
+    .on("[data-offer-after]", {
+      element(el) {
+        if (today > el.getAttribute("data-offer-after")) el.removeAttribute("hidden");
+      }
+    })
+    .transform(page);
 }
 
 function json(body, status = 200, headers = {}) {

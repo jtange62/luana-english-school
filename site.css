@@ -100,3 +100,9 @@ nav button.hamburger[aria-expanded="true"] {
     transition-duration: 0.01ms !important;
   }
 }
+
+.program-faq { max-width: 780px; margin: 2rem auto; padding: 1.5rem; background: #fff; border-radius: 20px; text-align: left; }
+.program-faq details { border-bottom: 1px solid #eee; }
+.program-faq summary { padding: 1rem 0; cursor: pointer; font-weight: 700; }
+.program-faq p { line-height: 1.85; margin: .8rem 0; }
+.program-faq a { color: #12675e; text-decoration: underline; }

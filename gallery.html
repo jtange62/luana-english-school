@@ -905,7 +905,10 @@ document.querySelectorAll(".month-group[hidden]").forEach(group => {
     const image = photo.querySelector("img").cloneNode(true);
     image.alt = "";
     image.loading = index < 4 ? "eager" : "lazy";
-    image.sizes = "(max-width: 900px) calc(50vw - 24px), min(30vw, 320px)";
+    // Only four desktop tiles span two columns in the six-column grid.
+    const desktopSize = [0, 5, 7, 8].includes(index) ? "min(32vw, 360px)" : "min(16vw, 180px)";
+    image.sizes = "(max-width: 900px) calc(50vw - 24px), " + desktopSize;
+    if (index === 0) image.fetchPriority = "high";
     const badge = document.createElement("span");
     badge.textContent = labels[category];
     button.append(image, badge);
@@ -982,7 +985,7 @@ document.querySelectorAll(".month-group[hidden]").forEach(group => {
     overlay.classList.add("open");
     overlay.setAttribute("aria-hidden", "false");
     document.body.style.overflow = "hidden";
-    closeButton.focus();
+    if (!overlay.contains(document.activeElement)) closeButton.focus();
   }
 
   function close() {
@@ -1060,7 +1063,7 @@ document.querySelectorAll(".month-group[hidden]").forEach(group => {
   <a class="mobile-trial" href="/#trial" onclick="gtag('event','trial_lesson_gallery_sticky')">無料体験</a>
   <a class="mobile-line" href="https://lin.ee/SOqP6Vz" target="_blank" rel="noopener" onclick="gtag('event','contact_line_gallery_sticky')">LINEで相談</a>
 </div>
-<script src="/site.js?v=20261216-christmas1"></script>
+<script src="/site.js?v=20261225"></script>
 </body>
 </html>
 

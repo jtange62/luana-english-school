@@ -42,17 +42,30 @@ test("program pages have only one fixed-header navigation element", async () => 
   }
 });
 
-test("program Back buttons restore the visitor's prior page and scroll position", async () => {
+test("program pages link directly to classes, FAQs and local access", async () => {
   for (const page of ["preschool.html", "kinder.html", "afterschool.html", "peekaboo.html"]) {
     const html = await source(page);
-    assert.match(html, /<a href="\/#classes" class="back-btn" data-history-back>← Back<\/a>/);
+    assert.ok(html.includes('<a href="/#classes" class="back-btn">← クラス一覧</a>'));
+    assert.ok(html.includes('id="program-faq-title"'));
+    assert.ok(html.includes('href="/#access"'));
   }
+  assert.doesNotMatch(await source("site.js"), /history\.back/);
+});
 
-  const script = await source("site.js");
-  assert.match(script, /document\.querySelectorAll\('\[data-history-back\]'\)/);
-  assert.match(script, /previousPage\.origin !== window\.location\.origin/);
-  assert.match(script, /history\.length <= 1/);
-  assert.match(script, /history\.back\(\)/);
+test("static pages reach hostname redirects and preserve clean portal URLs", async () => {
+  const config = JSON.parse(await source("wrangler.jsonc"));
+  for (const target of [config, config.env.staging]) assert.equal(target.assets.run_worker_first, true);
+  const { default: worker } = await import("../worker.js");
+  const redirect = await worker.fetch(new Request("https://www.luanaenglishschool.jp/fees?q=1"), {});
+  assert.equal(redirect.status, 301);
+  assert.equal(redirect.headers.get("Location"), "https://luanaenglishschool.jp/fees?q=1");
+  for (const page of privatePages) {
+    const url = "https://luanaenglishschool.jp/" + page.replace(".html", "") + "?test=1";
+    const response = await worker.fetch(new Request(url), {
+      ASSETS: { fetch: request => new Response(request.url) }
+    });
+    assert.equal(await response.text(), url);
+  }
 });
 
 test("site.js skips loading analytics on devices opted out with ?noga", async () => {
@@ -436,7 +449,7 @@ test("parent access codes remain visible while being entered", async () => {
     assert.match(field, /autocomplete="one-time-code"/);
     assert.doesNotMatch(field, /type="password"/);
   }
-  assert.match(worker, /parents\.html\?v=20260727-visible-code1/);
+
 });
 
 test("each summer week has a distinct lightweight collection theme", async () => {
@@ -821,5 +834,39 @@ test("retired URLs redirect permanently to pages that exist", async () => {
     await assert.rejects(stat(from.slice(1)), `${from} is redirected but the file still exists`);
     const page = to.split("#")[0].slice(1) || "index";
     await stat(`${page}.html`);
+  }
+});
+
+test("seasonal artwork stops loading at midnight in Japan", async () => {
+  const script = await source("site.js");
+  const loader = script.slice(script.indexOf("// Keep the seasonal artwork"), script.indexOf("// Scroll reveal"));
+  for (const [time, expected] of [["14:59:59", ["/christmas-2026.js"]], ["15:00:00", []]]) {
+    const loaded = [];
+    runInNewContext(loader, {
+      Date: class extends Date { constructor() { super("2026-12-25T" + time + "Z"); } },
+      window: { matchMedia: () => ({ matches: false }) },
+      document: { createElement: () => ({}), head: { appendChild: el => loaded.push(el.src) } }
+    });
+    assert.deepEqual(loaded, expected);
+  }
+  await stat(new URL("../christmas-2026.js", import.meta.url));
+});
+
+test("photo viewers preserve focus when navigating within the dialog", async () => {
+  for (const page of ["events.html", "gallery.html"]) {
+    const html = await source(page);
+    const open = html.slice(html.indexOf("function open(index)"), html.indexOf("function close()"));
+    let focused = 0;
+    const context = {
+      items: [{ dataset: {}, querySelector: () => ({ alt: "" }) }],
+      lbImg: {}, document: { body: { style: {} }, activeElement: null },
+      overlay: { classList: { add() {} }, setAttribute() {}, contains: el => el === "next" },
+      closeButton: { focus: () => focused++ }
+    };
+    runInNewContext(open + "; open(0);", context);
+    assert.equal(focused, 1);
+    context.document.activeElement = "next";
+    runInNewContext("open(0)", context);
+    assert.equal(focused, 1);
   }
 });
