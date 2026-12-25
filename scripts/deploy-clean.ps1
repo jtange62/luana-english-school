@@ -29,6 +29,11 @@ try {
     throw "portal.js syntax check failed."
   }
 
+  & node --check "site.js"
+  if ($LASTEXITCODE -ne 0) {
+    throw "site.js syntax check failed."
+  }
+
   Get-Content -Raw -LiteralPath "worker.js" | & node --input-type=module --check
   if ($LASTEXITCODE -ne 0) {
     throw "worker.js syntax check failed."

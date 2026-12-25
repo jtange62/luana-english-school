@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [switch]$DryRun
 )
@@ -22,6 +22,11 @@ try {
   & node --check "portal.js"
   if ($LASTEXITCODE -ne 0) {
     throw "portal.js syntax check failed."
+  }
+
+  & node --check "site.js"
+  if ($LASTEXITCODE -ne 0) {
+    throw "site.js syntax check failed."
   }
 
   Get-Content -Raw -LiteralPath "worker.js" | & node --input-type=module --check

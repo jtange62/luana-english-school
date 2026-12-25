@@ -520,5 +520,147 @@ test("staff photo deletion preserves R2 objects when the database deletion fails
   }), env);
 
   assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: "Something went wrong", setupRequired: false });
   assert.equal(storageDeleteCalled, false);
+});
+
+test("staff uploads reject spoofed HTML or SVG MIME types even with image extensions", async () => {
+  const env = environment();
+  const loginResponse = await worker.fetch(apiRequest("/api/auth/password", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ audience: "staff", password: "staff-test-password" })
+  }), env);
+  const cookie = loginResponse.headers.get("set-cookie")?.split(";")[0] || "";
+
+  for (const [type, name] of [
+    ["text/html", "spoofed.jpg"],
+    ["image/svg+xml", "vector.png"]
+  ]) {
+    const form = new FormData();
+    form.set("date", "2026-07-27");
+    form.append("photos", new Blob(["<script>alert(1)</script>"], { type }), name);
+    const response = await worker.fetch(apiRequest("/api/staff/posts", {
+      method: "POST",
+      headers: { cookie },
+      body: form
+    }), env);
+    assert.equal(response.status, 400, `${type} as ${name} must be rejected`);
+  }
+});
+
+test("photo responses include nosniff/sandbox headers and coerce unsafe stored content types", async () => {
+  const env = {
+    ...environment(),
+    DB: {
+      prepare() {
+        return {
+          bind() { return this; },
+          async first() {
+            return {
+              r2_key: "portal/bad.jpg",
+              content_type: "text/html",
+              filename: "bad.jpg"
+            };
+          }
+        };
+      }
+    },
+    PHOTOS: {
+      async get(key) {
+        return { body: new TextEncoder().encode(key), httpMetadata: { contentType: "text/html" } };
+      }
+    }
+  };
+  const staffLogin = await worker.fetch(apiRequest("/api/auth/password", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ audience: "staff", password: "staff-test-password" })
+  }), env);
+  const cookie = staffLogin.headers.get("set-cookie")?.split(";")[0] || "";
+
+  const response = await worker.fetch(apiRequest("/api/photos/bad-id", {
+    headers: { cookie }
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/octet-stream");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+});
+
+test("API responses disable caching, validate malformed inputs, and match exact cookie names", async () => {
+  const env = environment();
+  const weekOneLogin = await login(env, "sunny-one");
+
+  const feed = await worker.fetch(apiRequest("/api/parent/feed", {
+    headers: { cookie: `other=1; ${weekOneLogin.cookie}` }
+  }), env);
+  assert.equal(feed.status, 200);
+  assert.equal(feed.headers.get("cache-control"), "no-store");
+  assert.equal(feed.headers.get("x-content-type-options"), "nosniff");
+
+  const prefixedCookie = await worker.fetch(apiRequest("/api/parent/feed", {
+    headers: { cookie: `fake_${weekOneLogin.cookie}` }
+  }), env);
+  assert.equal(prefixedCookie.status, 401);
+
+  const badJson = await worker.fetch(apiRequest("/api/auth/password", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{not-json"
+  }), env);
+  assert.equal(badJson.status, 400);
+
+  const badPath = await worker.fetch(apiRequest("/api/photos/%E0%A4%A", {
+    headers: { cookie: weekOneLogin.cookie }
+  }), env);
+  assert.equal(badPath.status, 400);
+});
+
+test("magic link verification consumes tokens atomically and restricts redirect targets", async () => {
+  let usedAt = null;
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const env = {
+    ...environment(),
+    DB: {
+      prepare(sql) {
+        return {
+          args: [],
+          bind(...args) {
+            this.args = args;
+            return this;
+          },
+          async run() {
+            if (sql.includes("UPDATE login_tokens")) {
+              if (usedAt !== null) return { meta: { changes: 0 } };
+              usedAt = this.args[0];
+              return { meta: { changes: 1 } };
+            }
+            return { meta: { changes: 0 } };
+          },
+          async first() {
+            return {
+              email: "teacher@example.test",
+              role: "staff",
+              expires_at: expiresAt,
+              used_at: usedAt
+            };
+          }
+        };
+      }
+    }
+  };
+
+  const firstAttempt = await worker.fetch(
+    apiRequest("/api/auth/verify?token=one-time-token&return_to=/\\evil.example"),
+    env
+  );
+  assert.equal(firstAttempt.status, 302);
+  assert.equal(firstAttempt.headers.get("location"), "/parents");
+
+  const secondAttempt = await worker.fetch(
+    apiRequest("/api/auth/verify?token=one-time-token&return_to=/staff"),
+    env
+  );
+  assert.equal(secondAttempt.status, 401);
 });
